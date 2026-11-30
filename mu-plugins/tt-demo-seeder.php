@@ -66,7 +66,7 @@ function tt_demo_days($start, $partial_until = null) {
     $off_col = ['vac', 'vac', 'sick', 'pers'][mt_rand(0, 3)];
     for ($i = 0; $i < 14; $i++) {
         $iso = $d->format('Y-m-d');
-        $row = ['date' => $iso, 'in1' => '', 'out1' => '', 'in2' => '', 'out2' => '',
+        $row = ['date' => $iso, 'shifts' => [],
                 'vac' => 0, 'sick' => 0, 'pers' => 0, 'hol' => 0, 'unp' => 0, 'ot' => 0];
         $weekday = (int) $d->format('N') <= 5;
         $future  = $partial_until && $iso > $partial_until;
@@ -80,10 +80,10 @@ function tt_demo_days($start, $partial_until = null) {
                 $end_min   = $back_min + (8 * 60 - ($lunch_min - $start_min));
                 if (mt_rand(0, 9) === 0) $end_min += 60; // the occasional long day
                 $fmt = function ($m) { return sprintf('%02d:%02d', intdiv($m, 60), $m % 60); };
-                $row['in1']  = $fmt($start_min);
-                $row['out1'] = $fmt($lunch_min);
-                $row['in2']  = $fmt($back_min);
-                $row['out2'] = $fmt($end_min);
+                $row['shifts'] = [
+                    ['in' => $fmt($start_min), 'out' => $fmt($lunch_min)],
+                    ['in' => $fmt($back_min),  'out' => $fmt($end_min)],
+                ];
             }
         }
         $days[] = $row;

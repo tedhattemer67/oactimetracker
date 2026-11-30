@@ -46,6 +46,11 @@ function oac_time_tracker_enqueue_assets(){
     wp_localize_script('tt-time-tracker','TT_AJAX',[
         'ajax_url' => admin_url('admin-ajax.php'),
         'nonce' => wp_create_nonce('tt_ajax_nonce'),
+        // Time In/Out pairs per day. Managers/admins always see all of them; employees
+        // start with shifts_default and use "+ Add shifts" for the rest.
+        'shifts'         => TT_SHIFTS,
+        'shifts_default' => TT_SHIFTS_DEFAULT,
+        'show_all_shifts'=> tt_user_can_choose_employee(),
     ]);
 }
 
@@ -121,16 +126,36 @@ function oac_time_tracker_shortcode(){
 <!-- added div for style purposes table not resizing  -->
 <div class="tt-table-wrapper">
         <h3>Hours Worked</h3>
-        <table id="time-grid" class="widefat">
+        <?php
+        // Shifts past TT_SHIFTS_DEFAULT are .tt-shift-extra columns, hidden for employees
+        // (.tt-shifts-collapsed) until they press "+ Add shifts" or a loaded sheet uses them.
+        // Managers/admins always see every shift. Rows are built in tt-time-tracker.js.
+        ?>
+        <table id="time-grid" class="widefat<?php echo $tt_can_choose_emp ? '' : ' tt-shifts-collapsed'; ?>">
           <thead><tr>
-            <th>Date</th><th>Time In 1</th><th>Time Out 1</th>
-            <th>Time In 2</th><th>Time Out 2</th><th>Total Hours</th>
+            <th>Date</th>
+            <?php for($n = 1; $n <= TT_SHIFTS; $n++):
+                $extra = $n > TT_SHIFTS_DEFAULT ? ' class="tt-shift-extra"' : ''; ?>
+              <th<?php echo $extra; ?>>Time In <?php echo $n; ?></th><th<?php echo $extra; ?>>Time Out <?php echo $n; ?></th>
+            <?php endfor; ?>
+            <th>Total Hours</th>
           </tr></thead>
           <tbody class="time-body"></tbody>
           <tfoot><tr>
-            <th>Totals</th><th colspan="4"></th><th id="total-hours">0</th>
+            <th>Totals</th>
+            <th colspan="<?php echo 2 * TT_SHIFTS_DEFAULT; ?>"></th>
+            <th class="tt-shift-extra" colspan="<?php echo 2 * (TT_SHIFTS - TT_SHIFTS_DEFAULT); ?>"></th>
+            <th id="total-hours">0</th>
           </tr></tfoot>
         </table>
+        <?php if(!$tt_can_choose_emp && TT_SHIFTS > TT_SHIFTS_DEFAULT): ?>
+          <?php
+            $first_extra = TT_SHIFTS_DEFAULT + 1;
+            $extra_label = $first_extra === TT_SHIFTS ? "shift $first_extra"
+                : ($first_extra + 1 === TT_SHIFTS ? "shifts $first_extra &amp; " . TT_SHIFTS : "shifts $first_extra&ndash;" . TT_SHIFTS);
+          ?>
+          <p class="tt-add-shifts-row"><button type="button" id="tt-add-shifts" class="button">+ Add <?php echo $extra_label; ?></button></p>
+        <?php endif; ?>
 </div>
 
 <div class="tt-table-wrapper">
@@ -226,14 +251,15 @@ function ttc_handle_submission(){
 
     // Reject impossible times before touching anything (the JS catches these first; this
     // is the backstop). Drafts may have a half-filled pair; a submission may not.
+    // Form fields are shifts[day][n][in|out] (see buildGrids in tt-time-tracker.js).
+    $posted_shifts = isset($_POST['shifts']) && is_array($_POST['shifts']) ? wp_unslash($_POST['shifts']) : [];
+    $day_shifts = [];
     $time_rows = [];
     for($i=0;$i<14;$i++){
+        $day_shifts[$i] = tt_clean_shifts($posted_shifts[$i] ?? []);
         $time_rows[$i] = [
-            'date' => (clone $start)->modify("+$i days")->format('Y-m-d'),
-            'in1'  => sanitize_text_field($_POST["time_in_1_$i"] ?? ''),
-            'out1' => sanitize_text_field($_POST["time_out_1_$i"] ?? ''),
-            'in2'  => sanitize_text_field($_POST["time_in_2_$i"] ?? ''),
-            'out2' => sanitize_text_field($_POST["time_out_2_$i"] ?? ''),
+            'date'   => (clone $start)->modify("+$i days")->format('Y-m-d'),
+            'shifts' => $day_shifts[$i],
         ];
     }
     $time_errors = tt_validate_time_pairs($time_rows, $tt_action !== 'draft');
@@ -318,11 +344,8 @@ function ttc_handle_submission(){
         if($i>0 && $cursor) $cursor->modify('+1 day');
         $date_iso = $cursor ? $cursor->format('Y-m-d') : '';
         $tt_days[$i] = [
-            'date' => $date_iso,
-            'in1'  => sanitize_text_field($_POST["time_in_1_$i"] ?? ''),
-            'out1' => sanitize_text_field($_POST["time_out_1_$i"] ?? ''),
-            'in2'  => sanitize_text_field($_POST["time_in_2_$i"] ?? ''),
-            'out2' => sanitize_text_field($_POST["time_out_2_$i"] ?? ''),
+            'date'   => $date_iso,
+            'shifts' => $day_shifts[$i],
             'vac'  => tt_clean_hours($_POST["vacation_$i"] ?? 0),
             'sick' => tt_clean_hours($_POST["sick_$i"] ?? 0),
             'pers' => tt_clean_hours($_POST["personal_$i"] ?? 0),
@@ -497,12 +520,13 @@ function tt_render_timesheet_metabox(\WP_Post $post) {
     echo '<div id="tt-admin-metabox" class="tt-admin-box">';
     echo '<p class="description">'.esc_html__('Edit user-submitted hours and PTO. Totals preview updates live; final totals are recalculated on Save.', 'oac').'</p>';
 
+    $shift_heads = '';
+    for ($n = 1; $n <= TT_SHIFTS; $n++) {
+        $shift_heads .= '<th>'.esc_html(sprintf(__('In %d','oac'), $n)).'</th><th>'.esc_html(sprintf(__('Out %d','oac'), $n)).'</th>';
+    }
     echo '<table class="widefat striped" id="tt-admin-grid"><thead><tr>
             <th>'.esc_html__('Date','oac').'</th>
-            <th>'.esc_html__('In 1','oac').'</th>
-            <th>'.esc_html__('Out 1','oac').'</th>
-            <th>'.esc_html__('In 2','oac').'</th>
-            <th>'.esc_html__('Out 2','oac').'</th>
+            '.$shift_heads.'
             <th>'.esc_html__('Vacation','oac').'</th>
             <th>'.esc_html__('Sick','oac').'</th>
             <th>'.esc_html__('Personal','oac').'</th>
@@ -517,10 +541,11 @@ function tt_render_timesheet_metabox(\WP_Post $post) {
         $v = function($k) use ($row){ return esc_attr($row[$k] ?? ''); };
         echo '<tr class="tt-row">';
         echo '<td><input class="tt-date" type="date" name="tt_data[days]['.$i.'][date]" value="'.$v('date').'" readonly title="'.esc_attr__('Dates follow the Period Start','oac').'" /></td>';
-        echo '<td><input class="tt-in1"  type="time" name="tt_data[days]['.$i.'][in1]"  value="'.$v('in1').'"  /></td>';
-        echo '<td><input class="tt-out1" type="time" name="tt_data[days]['.$i.'][out1]" value="'.$v('out1').'" /></td>';
-        echo '<td><input class="tt-in2"  type="time" name="tt_data[days]['.$i.'][in2]"  value="'.$v('in2').'"  /></td>';
-        echo '<td><input class="tt-out2" type="time" name="tt_data[days]['.$i.'][out2]" value="'.$v('out2').'" /></td>';
+        foreach (tt_clean_shifts($row['shifts'] ?? []) as $n => $s) {
+            $base = 'tt_data[days]['.$i.'][shifts]['.$n.']';
+            echo '<td><input class="tt-in"  data-shift="'.($n + 1).'" type="time" name="'.$base.'[in]"  value="'.esc_attr($s['in']).'"  /></td>';
+            echo '<td><input class="tt-out" data-shift="'.($n + 1).'" type="time" name="'.$base.'[out]" value="'.esc_attr($s['out']).'" /></td>';
+        }
         echo '<td><input class="tt-vac"  type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][vac]"  value="'.$v('vac').'"  /></td>';
         echo '<td><input class="tt-sick" type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][sick]" value="'.$v('sick').'" /></td>';
         echo '<td><input class="tt-pers" type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][pers]" value="'.$v('pers').'" /></td>';
@@ -723,7 +748,7 @@ add_action('admin_notices', function () {
         echo '<div class="notice notice-warning is-dismissible"><p>The hours changed on a submitted/approved timesheet, so it was sent back to the employee as <strong>Needs Changes</strong> and both signatures were cleared. They need to review and resubmit it, then the manager approves it again.</p></div>';
     }
     if (in_array('invalid_times', $codes, true)) {
-        echo '<div class="notice notice-error is-dismissible"><p>Your changes to the timesheet hours were <strong>not</strong> saved: every Time Out must be later than its Time In (overnight shifts aren\'t allowed), and a day\'s two shifts can\'t overlap. Re-enter the changes and update again.</p></div>';
+        echo '<div class="notice notice-error is-dismissible"><p>Your changes to the timesheet hours were <strong>not</strong> saved: every Time Out must be later than its Time In (overnight shifts aren\'t allowed), and a day\'s shifts can\'t overlap. Re-enter the changes and update again.</p></div>';
     }
     if (in_array('period_conflict', $codes, true)) {
         echo '<div class="notice notice-error is-dismissible"><p>The period start was <strong>not</strong> changed: this employee already has a timesheet for that pay period. Edit that timesheet instead.</p></div>';
@@ -924,6 +949,27 @@ function tt_normalize_period_start($raw) {
     return $dt->format('Y-m-d');
 }
 
+// Time In/Out pairs per day. Each day stores them as tt_data['days'][$i]['shifts'], a list of
+// TT_SHIFTS ['in' => 'HH:MM', 'out' => 'HH:MM'] entries (blank strings when unused).
+// Employees see the first TT_SHIFTS_DEFAULT on the entry form and can add the rest;
+// managers/admins always see all of them.
+define('TT_SHIFTS', 4);
+define('TT_SHIFTS_DEFAULT', 2);
+
+/** A day's shifts, cleaned and padded/trimmed to exactly TT_SHIFTS entries. */
+function tt_clean_shifts($shifts) {
+    $shifts = is_array($shifts) ? array_values($shifts) : [];
+    $out = [];
+    for ($n = 0; $n < TT_SHIFTS; $n++) {
+        $s = isset($shifts[$n]) ? (array)$shifts[$n] : [];
+        $out[] = [
+            'in'  => sanitize_text_field($s['in']  ?? ''),
+            'out' => sanitize_text_field($s['out'] ?? ''),
+        ];
+    }
+    return $out;
+}
+
 // Helpers: sanitize + time math + totals
 function tt_sanitize_timesheet($data) {
     $out = [
@@ -935,11 +981,8 @@ function tt_sanitize_timesheet($data) {
     for ($i=0; $i<14; $i++) {
         $row = isset($data['days'][$i]) ? (array)$data['days'][$i] : [];
         $one = [
-            'date' => sanitize_text_field($row['date'] ?? ''),
-            'in1'  => sanitize_text_field($row['in1']  ?? ''),
-            'out1' => sanitize_text_field($row['out1'] ?? ''),
-            'in2'  => sanitize_text_field($row['in2']  ?? ''),
-            'out2' => sanitize_text_field($row['out2'] ?? ''),
+            'date'   => sanitize_text_field($row['date'] ?? ''),
+            'shifts' => tt_clean_shifts($row['shifts'] ?? []),
             'vac'  => tt_clean_hours($row['vac']  ?? 0),
             'sick' => tt_clean_hours($row['sick'] ?? 0),
             'pers' => tt_clean_hours($row['pers'] ?? 0),
@@ -969,40 +1012,49 @@ function tt_time_to_hours($t) {
 /**
  * Check each day's In/Out pairs. There are no overnight shifts, so Out must be after In.
  * With $require_complete, a pair with only one of In/Out filled is also an error.
+ * A day's shifts may touch (Out 1 = In 2) but not overlap.
  * Returns human-readable error strings (empty if all good).
  */
 function tt_validate_time_pairs($days, $require_complete = false) {
     $errors = [];
     foreach ((array)$days as $i => $d) {
         $label = !empty($d['date']) ? date('D n/j', strtotime($d['date'])) : 'Day '.($i + 1);
-        foreach ([1, 2] as $n) {
-            $in  = $d["in$n"]  ?? '';
-            $out = $d["out$n"] ?? '';
-            if ($in === '' && $out === '') continue;
-            if ($in === '' || $out === '') {
+        $spans = []; // shift number => [start, end] for the valid pairs
+        foreach (tt_clean_shifts($d['shifts'] ?? []) as $k => $s) {
+            $n = $k + 1;
+            if ($s['in'] === '' && $s['out'] === '') continue;
+            if ($s['in'] === '' || $s['out'] === '') {
                 if ($require_complete) $errors[] = "$label, shift $n: enter both a Time In and a Time Out.";
                 continue;
             }
-            $a = tt_time_to_hours($in);
-            $b = tt_time_to_hours($out);
+            $a = tt_time_to_hours($s['in']);
+            $b = tt_time_to_hours($s['out']);
             if ($a === null || $b === null) {
                 $errors[] = "$label, shift $n: invalid time.";
             } elseif ($b <= $a) {
-                $errors[] = "$label, shift $n: Time Out ($out) must be later than Time In ($in).";
+                $errors[] = "$label, shift $n: Time Out ({$s['out']}) must be later than Time In ({$s['in']}).";
+            } else {
+                $spans[$n] = [$a, $b];
             }
         }
-        // The day's two shifts may touch (Out 1 = In 2) but not overlap.
-        $s = [];
-        foreach ([1, 2] as $n) {
-            $a = tt_time_to_hours($d["in$n"] ?? '');
-            $b = tt_time_to_hours($d["out$n"] ?? '');
-            if ($a !== null && $b !== null && $b > $a) $s[$n] = [$a, $b];
-        }
-        if (count($s) === 2 && $s[1][0] < $s[2][1] && $s[2][0] < $s[1][1]) {
-            $errors[] = "$label: shift 1 and shift 2 overlap.";
+        foreach ($spans as $n => $x) {
+            foreach ($spans as $m => $y) {
+                if ($m > $n && $x[0] < $y[1] && $y[0] < $x[1]) {
+                    $errors[] = "$label: shift $n and shift $m overlap.";
+                }
+            }
         }
     }
     return $errors;
+}
+
+/** Worked hours for one day: the sum of its In/Out pairs. */
+function tt_day_shift_hours($day) {
+    $h = 0.0;
+    foreach (tt_clean_shifts($day['shifts'] ?? []) as $s) {
+        $h += tt_span_hours($s['in'], $s['out']);
+    }
+    return $h;
 }
 
 function tt_span_hours($in, $out) {
@@ -1019,7 +1071,7 @@ function tt_calculate_totals($clean) {
 
     $days = isset($clean['days']) && is_array($clean['days']) ? $clean['days'] : [];
     foreach ($days as $i => $d) {
-        $reg = tt_span_hours($d['in1'] ?? '', $d['out1'] ?? '') + tt_span_hours($d['in2'] ?? '', $d['out2'] ?? '');
+        $reg = tt_day_shift_hours($d);
         $vac = (float)($d['vac'] ?? 0);
         $sick= (float)($d['sick']?? 0);
         $pers= (float)($d['pers']?? 0);
@@ -1090,7 +1142,7 @@ function tt_seed_data_if_missing($post_id){
                     }
                     $days[$i] = [
                         'date' => $date_iso,
-                        'in1'  => '', 'out1'=>'', 'in2'=>'', 'out2'=>'',
+                        'shifts' => tt_clean_shifts([]),
                         'vac'  => floatval($cells[2] ?? 0),
                         'sick' => floatval($cells[3] ?? 0),
                         'pers' => floatval($cells[4] ?? 0),
@@ -1643,6 +1695,7 @@ function tt_ajax_get_my_timesheet(){
     }
 
     $data = get_post_meta($id,'tt_data',true);
+    $data = is_array($data) ? tt_sanitize_timesheet($data) : $data; // always TT_SHIFTS shifts per day
     $state = get_post_meta($id,'tt_state',true);
     if(!$state){ $state = (get_post_status($id)==='draft') ? 'draft' : 'submitted'; }
 

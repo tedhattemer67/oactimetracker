@@ -64,12 +64,39 @@
       return hrs;
     }
 
+    // Time In/Out pairs per day (set in PHP: TT_SHIFTS / TT_SHIFTS_DEFAULT).
+    const TT = window.TT_AJAX || {};
+    const SHIFTS = parseInt(TT.shifts, 10) || 4;
+    const SHIFTS_DEFAULT = parseInt(TT.shifts_default, 10) || 2;
+    const SHOW_ALL_SHIFTS = !!TT.show_all_shifts;
+
+    // The In/Out inputs of one row's shift n (1-based).
+    function ttShift($row, n){
+      return { $in: $row.find(`.tt-in[data-shift="${n}"]`), $out: $row.find(`.tt-out[data-shift="${n}"]`) };
+    }
+
+    // Employees start with SHIFTS_DEFAULT pairs; the rest are hidden columns until they
+    // press "+ Add shifts" or a loaded sheet has times in them. Managers/admins see all.
+    function ttShowExtraShifts(show){
+      if(SHOW_ALL_SHIFTS) return;
+      $('#time-grid').toggleClass('tt-shifts-collapsed', !show);
+      $('.tt-add-shifts-row').toggle(!show);
+    }
+    function ttExtraShiftsUsed(){
+      return $('#time-grid .time-body .tt-shift-extra input').filter(function(){ return !!this.value; }).length > 0;
+    }
+    $(document).on('click', '#tt-add-shifts', function(){
+      ttShowExtraShifts(true);
+      const first = $('#time-grid .time-body .tt-shift-extra input').get(0);
+      if(first) first.focus();
+    });
+
     // On Submit (not Save Draft), every started shift needs both a Time In and a Time Out.
     $(document).on('click', '#tt-submit-btn', function(e){
       let firstBad = null;
       $('#time-grid .time-body tr').each(function(){
-        for(const n of [1,2]){
-          const $i = $(this).find('.in'+n), $o = $(this).find('.out'+n);
+        for(let n = 1; n <= SHIFTS; n++){
+          const { $in: $i, $out: $o } = ttShift($(this), n);
           if(!!$i.val() !== !!$o.val()){
             const $empty = $i.val() ? $o : $i;
             $empty.css('outline', '2px solid #d63638');
@@ -87,17 +114,27 @@
     function recalcAll(){
       let sums={hrs:0,vac:0,sick:0,pers:0,hol:0,unp:0,ot:0,all:0};
       $('#time-grid .time-body tr').each(function(i){
-        let in1=$(this).find('.in1').val(), out1=$(this).find('.out1').val();
-        let in2=$(this).find('.in2').val(), out2=$(this).find('.out2').val();
         let total=0;
-        total += ttShiftHours($(this).find('.in1'), $(this).find('.out1'));
-        total += ttShiftHours($(this).find('.in2'), $(this).find('.out2'));
-        // The two shifts may touch (Out 1 = In 2) but not overlap. Times are HH:MM, so
-        // string comparison orders them correctly.
-        const $in2 = $(this).find('.in2'), el2 = $in2.get(0);
-        const overlap = !!(in1 && out1 && in2 && out2 && out1 > in1 && out2 > in2 && in1 < out2 && in2 < out1);
-        if(el2 && el2.setCustomValidity) el2.setCustomValidity(overlap ? 'Shift 2 overlaps shift 1.' : '');
-        if(overlap) $in2.css('outline', '2px solid #d63638');
+        const spans=[];
+        for(let n = 1; n <= SHIFTS; n++){
+          const s = ttShift($(this), n);
+          total += ttShiftHours(s.$in, s.$out); // also clears this In's outline
+          const el = s.$in.get(0);
+          if(el && el.setCustomValidity) el.setCustomValidity('');
+          const a = s.$in.val(), b = s.$out.val();
+          if(a && b && b > a) spans.push({ n, a, b, $in: s.$in });
+        }
+        // A day's shifts may touch (Out 1 = In 2) but not overlap. Times are HH:MM, so
+        // string comparison orders them correctly. Flag the later-numbered shift's In.
+        for(let x = 0; x < spans.length; x++){
+          for(let y = x + 1; y < spans.length; y++){
+            if(spans[x].a < spans[y].b && spans[y].a < spans[x].b){
+              const el = spans[y].$in.get(0);
+              if(el && el.setCustomValidity) el.setCustomValidity(`Shift ${spans[y].n} overlaps shift ${spans[x].n}.`);
+              spans[y].$in.css('outline', '2px solid #d63638');
+            }
+          }
+        }
         $(this).find('.hours-total').text(total.toFixed(2));
         let ptoRow = $('#pto-grid .pto-body tr').eq(i);
         ptoRow.find('.pto-reg').text(total.toFixed(2));
@@ -123,13 +160,17 @@
       for(let i=0;i<14;i++){
         let d = addDays(start, i);
         let lbl=d.toLocaleDateString('en-US',{weekday:'short',month:'numeric',day:'numeric',year:'numeric'});
+        // Posted as shifts[day][n][in|out] (n 0-based), read by ttc_handle_submission.
+        let shiftCells = '';
+        for(let n = 1; n <= SHIFTS; n++){
+          const extra = n > SHIFTS_DEFAULT ? ' class="tt-shift-extra"' : '';
+          shiftCells += `<td${extra}><input type="time" name="shifts[${i}][${n-1}][in]" class="tt-in" data-shift="${n}" aria-label="Time In ${n}"></td>`
+                      + `<td${extra}><input type="time" name="shifts[${i}][${n-1}][out]" class="tt-out" data-shift="${n}" aria-label="Time Out ${n}"></td>`;
+        }
         let timeRow=$(`
           <tr>
             <td>${lbl}</td>
-            <td><input type="time" name="time_in_1_${i}" class="in1"></td>
-            <td><input type="time" name="time_out_1_${i}" class="out1"></td>
-            <td><input type="time" name="time_in_2_${i}" class="in2"></td>
-            <td><input type="time" name="time_out_2_${i}" class="out2"></td>
+            ${shiftCells}
             <td class="hours-total">0.00</td>
           </tr>`);
         timeBody.append(timeRow);
@@ -157,7 +198,8 @@
           </tr>`);
         ptoBody.append(ptoRow);
       }
-      $('.in1, .out1, .in2, .out2, .vac, .sick, .pers, .hol, .unp, .ot').on('change', recalcAll);
+      $('.tt-in, .tt-out, .vac, .sick, .pers, .hol, .unp, .ot').on('change', recalcAll);
+      ttShowExtraShifts(false); // a fresh/blank grid starts with the default shifts again
       recalcAll();
     }
 
@@ -259,10 +301,7 @@
 
       for(let i=0;i<14;i++){
         const row = days[i] || {};
-        const in1  = row.in1  ?? row.time_in_1  ?? '';
-        const out1 = row.out1 ?? row.time_out_1 ?? '';
-        const in2  = row.in2  ?? row.time_in_2  ?? '';
-        const out2 = row.out2 ?? row.time_out_2 ?? '';
+        const shifts = Array.isArray(row.shifts) ? row.shifts : [];
 
         // All PTO selects use toFixed(1) option values ("0.0","0.5","1.0"…).
         // PHP floatval() returns bare floats (0, 0.5, 1…) which don't match those
@@ -278,10 +317,11 @@
         // Fill JS-rendered grid (class-based)
         const tRow = $('#time-grid .time-body tr').eq(i);
         if(tRow && tRow.length){
-          tRow.find('.in1').val(in1);
-          tRow.find('.out1').val(out1);
-          tRow.find('.in2').val(in2);
-          tRow.find('.out2').val(out2);
+          for(let n = 1; n <= SHIFTS; n++){
+            const s = shifts[n-1] || {}, f = ttShift(tRow, n);
+            f.$in.val(s.in || '');
+            f.$out.val(s.out || '');
+          }
         }
         const pRow = $('#pto-grid .pto-body tr').eq(i);
         if(pRow && pRow.length){
@@ -300,10 +340,6 @@
         };
 
         // Legacy names (if present)
-        set(`time_in_1_${i}`, in1);
-        set(`time_out_1_${i}`, out1);
-        set(`time_in_2_${i}`, in2);
-        set(`time_out_2_${i}`, out2);
         set(`vacation_${i}`, vac);
         set(`sick_${i}`, sick);
         set(`personal_${i}`, pers);
@@ -312,10 +348,6 @@
         set(`overtime_${i}`, ot);
 
         // Nested names (if present)
-        set(`tt_data[days][${i}][in1]`, in1);
-        set(`tt_data[days][${i}][out1]`, out1);
-        set(`tt_data[days][${i}][in2]`, in2);
-        set(`tt_data[days][${i}][out2]`, out2);
         set(`tt_data[days][${i}][vac]`, vac);
         set(`tt_data[days][${i}][sick]`, sick);
         set(`tt_data[days][${i}][pers]`, pers);
@@ -323,6 +355,9 @@
         set(`tt_data[days][${i}][unp]`, unp);
         set(`tt_data[days][${i}][ot]`, ot);
       }
+
+      // Open the extra shift columns if this sheet uses them, so no times are hidden.
+      if(ttExtraShiftsUsed()) ttShowExtraShifts(true);
 
       // Recompute totals after programmatic population
       if(typeof recalcAll === 'function'){
@@ -340,7 +375,7 @@
       });
       // A submitted/approved sheet can't be saved, resubmitted or cleared from here (the
       // server refuses anyway), so turn off every action and hide the certification box.
-      ['button[name="tt_action"][value="draft"]', '#tt-submit-btn', '#tt-clear-btn'].forEach(sel => {
+      ['button[name="tt_action"][value="draft"]', '#tt-submit-btn', '#tt-clear-btn', '#tt-add-shifts'].forEach(sel => {
         const btn = document.querySelector(sel);
         if(btn) btn.disabled = !!locked;
       });

@@ -9,7 +9,27 @@ A WordPress plugin for the Ohio Arts Council. Employees fill in and sign biweekl
 3. Their manager reviews it on the Manager Dashboard and either **approves** it (adding the manager sign-off) or **requests changes** with a note, which sends it back to the employee. A manager who approved a sheet by mistake can **un-approve** it, which works the same way as requesting changes: it removes the approval and both signatures and sends the sheet back with a note. **Payroll lock:** once a pay period has been over for 7 full days (e.g. a period ending Saturday 11/14 locks on Sunday 11/22), managers can no longer un-approve its sheets, since payroll has likely used them. Administrators still can, with a warning, and the Activity Log marks it as an admin override.
 4. Approved timesheets can be viewed and downloaded as PDFs.
 
-Pay periods are two weeks long, Sunday to Saturday. They count forward from Sunday, January 11, 2026.
+Pay periods are two weeks long, Sunday to Saturday. They count forward from Sunday, January 11, 2026. The pay-period dropdown shows the current period (selected by default) and the two before it, so a sheet can still be filled in after its period ends.
+
+## Filling in a timesheet
+
+- Each day has up to four shifts (**Time In / Time Out** pairs) plus leave columns: vacation, sick, personal, holiday, unpaid and overtime, entered in half-hour steps.
+- Employees see shifts 1–2 and press **+ Add shifts 3 & 4** when they need more. Those columns open on their own when a saved sheet already uses them. Managers and admins always see all four, on the entry form and in the admin editor. The number of shifts is set by `TT_SHIFTS` / `TT_SHIFTS_DEFAULT` in `oa-time-tracker.php`.
+- Overnight shifts aren't allowed: every Time Out must be later than its Time In. A day's shifts may touch (Out 1 = In 2) but can't overlap. These rules are checked in the form, on the server and in the admin editor.
+- The employee has to tick the certification box to submit.
+- **Clear Form** empties the form, and saving afterward replaces the saved sheet. The form asks for confirmation first.
+- A status badge under the form shows where the sheet stands: **Not started** (grey), **Draft** (red), **Needs Changes** (orange), **Submitted** (blue) or **Approved** (green). Next to it is a line saying what the employee needs to do next, who approved the sheet and a **View** link. The My Timesheets list uses the same colors.
+- Once a sheet is submitted or approved it's fully read-only in the form: Save Draft, Submit and Clear Form are disabled, and the certification box is hidden.
+
+### Filing on someone's behalf
+
+Administrators and managers get an **Employee** dropdown on the form, so they can fill in a sheet for someone else. Administrators can choose any non-admin user; managers can choose only the employees assigned to them. Both can also choose themselves. Filing for someone else and approving your own sheet are both allowed, but the signature block (on screen and in PDFs), the admin editor and the form's status line label these cases:
+
+| Label | When |
+|---|---|
+| **Filed on behalf** | Someone other than the employee submitted the sheet |
+| **Self-approved** | The approver is the employee on the sheet |
+| **Filed and approved by same person** | The person who filed the sheet on the employee's behalf also approved it |
 
 ## Email notifications
 
@@ -63,7 +83,7 @@ Entries live in their own database table (`wp_tt_audit_log`), so they remain aft
 ## Users and roles
 
 - **Employees** are regular WordPress users (for example, Subscribers).
-- **Managers** have the **Timesheet Manager** role. They can approve only the employees assigned to them, and they work entirely on the front end: after login they go to the Manager Dashboard, and they're kept out of wp-admin.
+- **Managers** have the **Timesheet Manager** role. They can approve only the employees assigned to them, and they work entirely on the front end: after login they go to the Manager Dashboard, and they're kept out of wp-admin. They can also fill in timesheets for their team (see *Filing on someone's behalf*).
 - **Administrators** can view and edit any timesheet under **Timesheets** in wp-admin. If an admin edits a timesheet that's already been signed, it's reopened for signing.
 
 ## Admin screens
@@ -77,7 +97,14 @@ Entries live in their own database table (`wp_tt_audit_log`), so they remain aft
 
 The **in-browser PDF button** on a single timesheet page depends on the site's theme, not this plugin. The theme's single-timesheet template must include a button with the ID `pdf-button` (or `pdf-button-v2`) and wrap the printable timesheet in an element with the ID `printable-area`. The plugin loads `js/pdf-print.js` (and html2pdf.js from cdnjs) on single timesheet pages and wires up that button. If the theme changes, add that markup to the new theme's template or the button won't appear.
 
-The plugin also generates PDFs on the server with Dompdf; that doesn't depend on the theme.
+The plugin also generates PDFs on the server with Dompdf, which doesn't depend on the theme. Admins get a **Download PDF (server-side)** button in the **View & Print** box of the timesheet editor, and again in the notice shown after saving. The download requires login. Only the employee, their assigned manager, editors and admins can download a sheet.
+
+## Filters
+
+| Filter | Default | What it changes |
+|---|---|---|
+| `tt_mail_from` | `Ohio Arts Council Time Tracker <communications@ohioartscouncil.org>` | The sender of notification emails |
+| `tt_payroll_lock_days` | `7` | How many full days after a pay period ends before managers can no longer un-approve its sheets |
 
 ## Companion tools
 

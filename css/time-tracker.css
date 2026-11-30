@@ -392,6 +392,33 @@
   }
 }
 
+/*─────────────────────────────────────────────────
+  Hours Worked: extra Time In/Out pairs
+  Shifts past the default are .tt-shift-extra cells, hidden for employees until they
+  press "+ Add shifts" (tt-time-tracker.js removes .tt-shifts-collapsed). Managers and
+  admins always see them. With all pairs showing, tighten the cells and let the table
+  use more width so a day stays on one row.
+─────────────────────────────────────────────────*/
+#time-grid.tt-shifts-collapsed .tt-shift-extra {
+  display: none !important;
+}
+.tt-add-shifts-row {
+  margin: 0.5rem 0 0;
+}
+@media (min-width: 1024px) {
+  .tt-table-wrapper:has(#time-grid:not(.tt-shifts-collapsed)) {
+    max-width: 1200px;
+  }
+  #time-grid:not(.tt-shifts-collapsed) th,
+  #time-grid:not(.tt-shifts-collapsed) tbody td {
+    padding: 0.4rem !important;
+  }
+  #time-grid:not(.tt-shifts-collapsed) input[type="time"] {
+    font-size: 0.9rem;
+    max-width: 7.5rem;
+  }
+}
+
 /* Interactive controls on the single timesheet view (manager/employee actions):
    hidden when printing. The browser PDF skips them via data-html2canvas-ignore. */
 @media print {

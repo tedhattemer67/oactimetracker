@@ -105,18 +105,18 @@ function tt_audit_log($event, $tsid, array $details = [], $employee_id = null) {
 
 // --- Cell-by-cell differences ---------------------------------------------------------
 
+/** Leave/overtime columns. Time In/Out pairs are diffed separately (see tt_audit_diff). */
 function tt_audit_field_labels() {
     return [
-        'in1' => 'Time In 1', 'out1' => 'Time Out 1', 'in2' => 'Time In 2', 'out2' => 'Time Out 2',
         'vac' => 'Vacation', 'sick' => 'Sick', 'pers' => 'Personal', 'hol' => 'Holiday',
         'unp' => 'Unpaid', 'ot' => 'Overtime',
     ];
 }
 
-/** Display a stored cell value: "13:30" → "1:30 PM", hours → "4", blank → "(blank)". */
-function tt_audit_fmt_value($field, $v) {
+/** Display a stored cell value: "13:30" → "1:30 PM" (times), hours → "4", blank → "(blank)". */
+function tt_audit_fmt_value($v, $is_time = false) {
     if ($v === '' || $v === null) return '(blank)';
-    if (in_array($field, ['in1', 'out1', 'in2', 'out2'], true)) {
+    if ($is_time) {
         $ts = strtotime('2000-01-01 ' . $v);
         return $ts ? date('g:i A', $ts) : (string)$v;
     }
@@ -138,13 +138,19 @@ function tt_audit_diff($old, $new) {
         $n = $new['days'][$i];
         $date = $n['date'] ?: $o['date'];
         $day  = $date ? date('D n/j', strtotime($date)) : 'Day ' . ($i + 1);
+        foreach ($n['shifts'] as $k => $s) {
+            foreach (['in' => 'Time In', 'out' => 'Time Out'] as $f => $label) {
+                $a = (string)$o['shifts'][$k][$f];
+                $b = (string)$s[$f];
+                if ($a === $b) continue;
+                $changes[] = ['day' => $day, 'field' => "$label " . ($k + 1), 'from' => tt_audit_fmt_value($a, true), 'to' => tt_audit_fmt_value($b, true)];
+            }
+        }
         foreach (tt_audit_field_labels() as $f => $label) {
             $a = $o[$f];
             $b = $n[$f];
-            $is_time = in_array($f, ['in1', 'out1', 'in2', 'out2'], true);
-            $same = $is_time ? ((string)$a === (string)$b) : (floatval($a) == floatval($b));
-            if ($same) continue;
-            $changes[] = ['day' => $day, 'field' => $label, 'from' => tt_audit_fmt_value($f, $a), 'to' => tt_audit_fmt_value($f, $b)];
+            if (floatval($a) == floatval($b)) continue;
+            $changes[] = ['day' => $day, 'field' => $label, 'from' => tt_audit_fmt_value($a), 'to' => tt_audit_fmt_value($b)];
         }
     }
     if ($old['supervisor'] !== $new['supervisor']) {

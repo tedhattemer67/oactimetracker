@@ -30,17 +30,28 @@
     var reg=0,vac=0,sick=0,pers=0,hol=0,unp=0,ot=0,grand=0;
     $('#tt-admin-grid tbody tr.tt-row').each(function(){
       var $tr = $(this);
-      markPair($tr.find('.tt-in1'), $tr.find('.tt-out1'));
-      markPair($tr.find('.tt-in2'), $tr.find('.tt-out2'));
-      // The two shifts may touch but not overlap (the server refuses the save otherwise).
-      var a1 = parseTime($tr.find('.tt-in1').val()), b1 = parseTime($tr.find('.tt-out1').val());
-      var a2 = parseTime($tr.find('.tt-in2').val()), b2 = parseTime($tr.find('.tt-out2').val());
-      var overlap = a1 != null && b1 != null && a2 != null && b2 != null && b1 > a1 && b2 > a2 && a1 < b2 && a2 < b1;
-      var in2 = $tr.find('.tt-in2').get(0);
-      if(in2 && in2.setCustomValidity) in2.setCustomValidity(overlap ? 'Shift 2 overlaps shift 1.' : '');
-      $tr.find('.tt-in2').css('outline', overlap ? '2px solid #d63638' : '');
-      var h = spanHours($tr.find('.tt-in1').val(), $tr.find('.tt-out1').val()) +
-              spanHours($tr.find('.tt-in2').val(), $tr.find('.tt-out2').val());
+      var $ins = $tr.find('.tt-in'), $outs = $tr.find('.tt-out');
+      var h = 0, spans = [];
+      $ins.each(function(k){
+        var $in = $(this), $out = $outs.eq(k);
+        markPair($in, $out);
+        h += spanHours($in.val(), $out.val());
+        if(this.setCustomValidity) this.setCustomValidity('');
+        $in.css('outline', '');
+        var a = parseTime($in.val()), b = parseTime($out.val());
+        if(a != null && b != null && b > a) spans.push({a: a, b: b, $in: $in});
+      });
+      // A day's shifts may touch (Out 1 = In 2) but not overlap (the server refuses the save
+      // otherwise). Flag the In of the later-numbered shift in each overlapping pair.
+      for(var x = 0; x < spans.length; x++){
+        for(var y = x + 1; y < spans.length; y++){
+          if(spans[x].a < spans[y].b && spans[y].a < spans[x].b){
+            var el = spans[y].$in.get(0);
+            if(el && el.setCustomValidity) el.setCustomValidity('Shift ' + spans[y].$in.data('shift') + ' overlaps shift ' + spans[x].$in.data('shift') + '.');
+            spans[y].$in.css('outline', '2px solid #d63638');
+          }
+        }
+      }
       var v = num($tr.find('.tt-vac').val());
       var s = num($tr.find('.tt-sick').val());
       var p = num($tr.find('.tt-pers').val());
