@@ -427,22 +427,17 @@ function ttc_handle_submission(){
 // Browser-side "download PDF" button — only needed on single timesheet pages.
 function myplugin_enqueue_pdf_scripts() {
   if ( ! is_singular('timesheet') ) return;
+  $post_id = get_queried_object_id();
+  // The download handler checks this too; no point offering a link that will be refused.
+  if ( ! $post_id || ! tt_user_can_view_timesheet($post_id) ) return;
 
-  // 1. html2pdf bundle
-  wp_enqueue_script(
-    'html2pdf',
-    'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.9.2/html2pdf.bundle.min.js',
-    [],
-    '0.9.2',
-    true
-  );
-
-  // 2. Our PDF button handler; versioned by file time so it caches but updates on deploy.
+  // The theme's PDF button now downloads the server-built (Dompdf) PDF; see tt_build_pdf_html().
+  // Versioned by file time so it caches but updates on deploy.
   $pdf_js = plugin_dir_path(__FILE__) . 'js/pdf-print.js';
   wp_enqueue_script(
     'myplugin-pdf-print',
     plugin_dir_url(__FILE__) . 'js/pdf-print.js',
-    ['html2pdf','jquery'],
+    [],
     file_exists($pdf_js) ? filemtime($pdf_js) : null,
     true
   );
@@ -450,7 +445,7 @@ function myplugin_enqueue_pdf_scripts() {
   wp_localize_script(
     'myplugin-pdf-print',
     'MyPluginPDF',
-    [ 'filename' => sanitize_title( get_the_title() ) . '.pdf' ]
+    [ 'url' => tt_pdf_url($post_id) ]
   );
 }
 add_action( 'wp_enqueue_scripts', 'myplugin_enqueue_pdf_scripts' );
@@ -809,6 +804,8 @@ function tt_build_signature_block( $post_id, $for_pdf = false ) {
     };
 
     $flags = tt_signoff_flags( $post_id );
+    // The PDF uses Helvetica (a core PDF font), which has no ✓ glyph; green text says "signed" there.
+    $check = $for_pdf ? '' : '&#10003; ';
 
     $emp_row = '';
     if ( $emp_signed && $emp_signed_by ) {
@@ -820,7 +817,7 @@ function tt_build_signature_block( $post_id, $for_pdf = false ) {
             $emp_cert = 'Submitted on the employee\'s behalf by ' . $user_name( $emp_signed_by ) . '. ' . $emp_cert;
         }
         $emp_row = '<tr style="color:#006622;">'
-            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">&#10003; Employee</td>'
+            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">' . $check . 'Employee</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . $emp_who . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . esc_html( $fmt_dt( $emp_signed_at ) ) . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd; font-size:11px; color:#555;">' . $emp_cert . '</td>'
@@ -844,7 +841,7 @@ function tt_build_signature_block( $post_id, $for_pdf = false ) {
             $mgr_cert = 'The approver also submitted this timesheet on the employee\'s behalf. ' . $mgr_cert;
         }
         $mgr_row = '<tr style="color:#006622;">'
-            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">&#10003; Manager</td>'
+            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">' . $check . 'Manager</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . $mgr_who . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . esc_html( $fmt_dt( $mgr_signed_at ) ) . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd; font-size:11px; color:#555;">' . $mgr_cert . '</td>'
@@ -1194,11 +1191,9 @@ add_action('add_meta_boxes', function () {
         __('View & Print','oac'),
         function(\WP_Post $post){
             $permalink = get_permalink($post);
-            $pdf_url = add_query_arg([ 'tt_pdf' => 1, 'post_id' => $post->ID, '_wpnonce' => wp_create_nonce('tt_pdf_'.$post->ID) ], home_url('/'));
-            echo '<p>'.esc_html__('Open the formatted view to print or download a PDF.', 'oac').'</p>';
             echo '<p><a class="button button-primary" target="_blank" href="'.esc_url($permalink).'">'.esc_html__('Open Printable View','oac').'</a> ';
-            echo '<a class="button" target="_blank" href="'.esc_url($pdf_url).'">'.esc_html__('Download PDF (server-side)','oac').'</a></p>';
-            echo '<p class="description">'.esc_html__('The Printable View includes your existing client-side Print to PDF button; the server-side download uses Dompdf for consistent output.', 'oac').'</p>';
+            echo '<a class="button" target="_blank" href="'.esc_url(tt_pdf_url($post->ID)).'">'.esc_html__('Download PDF','oac').'</a></p>';
+            echo '<p class="description">'.esc_html__('The PDF has two pages: the summary with signatures, then the time worksheet with every Time In/Out.', 'oac').'</p>';
         },
         'timesheet',
         'side',
@@ -1218,7 +1213,7 @@ add_action('admin_notices', function(){
     $post_id = isset($_GET['post']) ? intval($_GET['post']) : 0;
     if (!$post_id) return;
     $permalink = get_permalink($post_id);
-    $pdf_url = add_query_arg([ 'tt_pdf' => 1, 'post_id' => $post_id, '_wpnonce' => wp_create_nonce('tt_pdf_'.$post_id) ], home_url('/'));
+    $pdf_url = tt_pdf_url($post_id);
     echo '<div class="notice notice-success is-dismissible"><p><strong>'.esc_html__('Timesheet updated.', 'oac').'</strong> ';
     echo '<a target="_blank" href="'.esc_url($permalink).'">'.esc_html__('Open Printable View','oac').'</a> | ';
     echo '<a target="_blank" href="'.esc_url($pdf_url).'">'.esc_html__('Download PDF','oac').'</a>';
@@ -1247,97 +1242,194 @@ add_action('template_redirect', function(){
         wp_die(__('You are not allowed to download this timesheet.', 'oac'), '', ['response' => 403]);
     }
 
-    // Build HTML using the same data the frontend uses
-    $tt_data   = get_post_meta($post_id, 'tt_data', true);
+    // Stream with Dompdf: page 1 summary, page 2 time worksheet (US Letter, portrait).
+    $dompdf = tt_render_pdf(tt_build_pdf_html($post_id));
+    $slug = sanitize_title(get_the_title($post_id));
+    $dompdf->stream($slug.'.pdf', ['Attachment' => true]);
+    exit;
+});
+
+/**
+ * Render PDF HTML on US Letter, portrait. A "{{PAGES}}" placeholder becomes the page count:
+ * Dompdf has no counter(pages), so it renders once to count, then again with the number.
+ */
+function tt_render_pdf($html) {
+    $render = function ($h) {
+        $d = new Dompdf();
+        $d->loadHtml($h);
+        $d->setPaper('letter', 'portrait');
+        $d->render();
+        return $d;
+    };
+    $dompdf = $render(str_replace('{{PAGES}}', '0', $html));
+    if (strpos($html, '{{PAGES}}') !== false) {
+        $dompdf = $render(str_replace('{{PAGES}}', (string)$dompdf->getCanvas()->get_page_count(), $html));
+    }
+    return $dompdf;
+}
+
+/** Link that downloads a timesheet's PDF (checked by the template_redirect handler above). */
+function tt_pdf_url($post_id) {
+    return add_query_arg([ 'tt_pdf' => 1, 'post_id' => $post_id, '_wpnonce' => wp_create_nonce('tt_pdf_'.$post_id) ], home_url('/'));
+}
+
+/** "8:30 AM" from a stored "08:30"; '' when blank. */
+function tt_pdf_time($t) {
+    if ($t === '' || $t === null) return '';
+    $ts = strtotime('2000-01-01 ' . $t);
+    return $ts ? date('g:i A', $ts) : (string)$t;
+}
+
+/**
+ * The PDF's HTML (rendered by Dompdf, so CSS 2.1 tables only — no flex/grid).
+ * Page 1: header, status, daily hours by category with totals, and signatures.
+ * Page 2: the time worksheet — every Time In/Out pair (always all TT_SHIFTS) and the
+ * day's worked hours, with a totals row. Both pages are sized to fit one Letter page each.
+ */
+function tt_build_pdf_html($post_id) {
+    $tt_data = get_post_meta($post_id, 'tt_data', true);
+    $tt_data = tt_sanitize_timesheet(is_array($tt_data) ? $tt_data : []);
     $tt_totals = get_post_meta($post_id, 'tt_totals', true);
-    if (empty($tt_totals) && is_array($tt_data)) {
+    if (!is_array($tt_totals) || empty($tt_totals['by_day'])) {
         $tt_totals = tt_calculate_totals($tt_data);
     }
+    $by_day = $tt_totals['by_day'] ?? [];
+    $col    = $tt_totals['by_column'] ?? [];
+    $hrs    = function ($v) { return esc_html(number_format_i18n(floatval($v), 2)); };
+    $day_label = function ($iso, $i) {
+        $dt = $iso ? DateTime::createFromFormat('Y-m-d', $iso) : false;
+        return $dt ? $dt->format('D n/j/Y') : 'Day ' . ($i + 1);
+    };
 
-    // Minimal printable HTML (you can style this more to match your frontend template)
+    $period = '';
+    if ($tt_data['period_start'] && ($ps = DateTime::createFromFormat('Y-m-d', $tt_data['period_start']))) {
+        $pe = (clone $ps)->modify('+13 days');
+        $period = $ps->format('n/j/Y') . ' – ' . $pe->format('n/j/Y');
+    }
+    $state = get_post_meta($post_id, 'tt_state', true);
+    if (!$state) $state = (get_post_status($post_id) === 'draft') ? 'draft' : 'submitted';
+    $title = get_the_title($post_id);
+
+    $meta_line = '<table class="meta"><tr>'
+        . '<td><strong>Employee:</strong> ' . esc_html($tt_data['employee']) . '</td>'
+        . '<td><strong>Supervisor:</strong> ' . esc_html($tt_data['supervisor'] ?: '—') . '</td>'
+        . '<td><strong>Pay period:</strong> ' . esc_html($period) . '</td>'
+        . '<td><strong>Status:</strong> ' . esc_html(ucwords(str_replace('_', ' ', $state))) . '</td>'
+        . '</tr></table>';
+
     ob_start();
     ?>
     <html>
     <head>
         <meta charset="<?php echo esc_attr(get_bloginfo('charset')); ?>">
         <style>
-            body{ font-family: sans-serif; font-size:12px; }
-            h1{ font-size:18px; margin: 0 0 10px; }
-            table{ width:100%; border-collapse: collapse; margin-top:10px; }
-            th, td{ border:1px solid #ccc; padding:6px; text-align:left; }
-            thead th{ background:#f5f5f5; }
-            tfoot th{ background:#f5f5f5; }
-            .meta { margin-bottom:10px; }
+            @page { margin: 0.5in 0.5in 0.6in; }
+            /* Helvetica is a PDF core font: every viewer has it, so nothing is embedded. (The
+               vendored Dompdf ships DejaVu metrics but not the .ttf files, which garbles text.) */
+            body { font-family: Helvetica, sans-serif; font-size: 10px; color: #222; }
+            .org { font-size: 9px; color: #555; margin: 0 0 2px; }
+            h1 { font-size: 16px; margin: 0 0 6px; }
+            h2 { font-size: 13px; margin: 14px 0 6px; }
+            table { width: 100%; border-collapse: collapse; }
+            .grid th, .grid td { border: 1px solid #bbb; padding: 4px 5px; }
+            .grid thead th, .grid tfoot th, .grid tfoot td { background: #f0f0f0; font-weight: bold; }
+            .grid th { text-align: left; }
+            .grid td.num, .grid th.num { text-align: right; }
+            .grid td.time, .grid th.time { text-align: center; }
+            .grid td.time { white-space: nowrap; }
+            .grid .pair-start { border-left: 2px solid #888; }
+            .meta td { padding: 2px 8px 2px 0; border: 0; }
+            .page-break { page-break-before: always; }
+            .tt-signature-block { page-break-inside: avoid; }
+            /* The block's inline font-weight:600 has no Helvetica face, so Dompdf would fall back to Times. */
+            .tt-signature-block td:first-child { font-weight: bold !important; }
+            .note { font-size: 9px; color: #555; margin-top: 6px; }
+            /* "Page 1 of 2" on every page. (Canvas page_text falls back to DejaVu, which isn't shipped.)
+               Dompdf has no counter(pages), so the total is filled in by tt_render_pdf(). */
+            .pdf-footer { position: fixed; bottom: -0.35in; right: 0; font-size: 8px; color: #666; }
+            .pdf-footer .pagenum:before { content: counter(page); }
+            /* Match the signature block (inline-styled for the web page) to the rest of the PDF. */
+            .tt-signature-block h4 { font-size: 13px !important; }
+            .tt-signature-block table { font-size: 10px !important; }
+            .tt-signature-block th, .tt-signature-block td { padding: 5px 6px !important; }
         </style>
     </head>
     <body>
-        <h1><?php echo esc_html(get_the_title($post_id)); ?></h1>
-        <div class="meta">
-            <strong><?php esc_html_e('Employee','oac'); ?>:</strong> <?php echo esc_html($tt_data['employee'] ?? ''); ?> &nbsp;|&nbsp;
-            <strong><?php esc_html_e('Supervisor','oac'); ?>:</strong> <?php echo esc_html($tt_data['supervisor'] ?? ''); ?> &nbsp;|&nbsp;
-            <strong><?php esc_html_e('Period Start','oac'); ?>:</strong> <?php echo esc_html($tt_data['period_start'] ?? ''); ?>
-        </div>
-        <table>
-            <thead>
-                <tr>
-                    <th><?php esc_html_e('Date','oac'); ?></th>
-                    <th><?php esc_html_e('Regular','oac'); ?></th>
-                    <th><?php esc_html_e('Vacation','oac'); ?></th>
-                    <th><?php esc_html_e('Sick','oac'); ?></th>
-                    <th><?php esc_html_e('Personal','oac'); ?></th>
-                    <th><?php esc_html_e('Holiday','oac'); ?></th>
-                    <th><?php esc_html_e('Unpaid','oac'); ?></th>
-                    <th><?php esc_html_e('Overtime','oac'); ?></th>
-                    <th><?php esc_html_e('Daily Total','oac'); ?></th>
-                </tr>
-            </thead>
+        <?php /* Dompdf has no counter(pages); the PDF handler renders twice and fills in {{PAGES}}. */ ?>
+        <div class="pdf-footer">Page <span class="pagenum"></span> of {{PAGES}}</div>
+        <?php /* ---------- Page 1: summary ---------- */ ?>
+        <p class="org">Ohio Arts Council &middot; Biweekly Employee Timesheet</p>
+        <h1><?php echo esc_html($title); ?></h1>
+        <?php echo $meta_line; ?>
+
+        <h2>Daily Hours</h2>
+        <table class="grid">
+            <thead><tr>
+                <th>Date</th><th class="num">Regular</th><th class="num">Vacation</th><th class="num">Sick</th>
+                <th class="num">Personal</th><th class="num">Holiday</th><th class="num">Unpaid</th>
+                <th class="num">Overtime</th><th class="num">Daily Total</th>
+            </tr></thead>
             <tbody>
-                <?php
-                $by_day = $tt_totals['by_day'] ?? [];
-                foreach ($by_day as $r){
-                    echo '<tr>';
-                    $dt=DateTime::createFromFormat('Y-m-d',$r['date']??''); echo '<td>'.($dt?$dt->format('l, Y-m-d'):esc_html($r['date']??'')) . '</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['reg'] ?? 0, 2)).'</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['vac'] ?? 0, 2)).'</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['sick'] ?? 0, 2)).'</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['pers'] ?? 0, 2)).'</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['hol'] ?? 0, 2)).'</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['unp'] ?? 0, 2)).'</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['ot'] ?? 0, 2)).'</td>';
-                    echo '<td>'.esc_html(number_format_i18n($r['total'] ?? 0, 2)).'</td>';
-                    echo '</tr>';
-                }
-                ?>
-            </tbody>
-            <tfoot>
+            <?php for ($i = 0; $i < 14; $i++):
+                $r = $by_day[$i] ?? []; ?>
                 <tr>
-                    <th><?php esc_html_e('Totals','oac'); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['by_column']['reg'] ?? 0, 2)); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['by_column']['vac'] ?? 0, 2)); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['by_column']['sick'] ?? 0, 2)); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['by_column']['pers'] ?? 0, 2)); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['by_column']['hol'] ?? 0, 2)); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['by_column']['unp'] ?? 0, 2)); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['by_column']['ot'] ?? 0, 2)); ?></th>
-                    <th><?php echo esc_html(number_format_i18n($tt_totals['grand_total'] ?? 0, 2)); ?></th>
+                    <td><?php echo esc_html($day_label($tt_data['days'][$i]['date'], $i)); ?></td>
+                    <?php foreach (['reg', 'vac', 'sick', 'pers', 'hol', 'unp', 'ot', 'total'] as $k): ?>
+                        <td class="num"><?php echo $hrs($r[$k] ?? 0); ?></td>
+                    <?php endforeach; ?>
                 </tr>
-            </tfoot>
+            <?php endfor; ?>
+            </tbody>
+            <tfoot><tr>
+                <th>Totals</th>
+                <?php foreach (['reg', 'vac', 'sick', 'pers', 'hol', 'unp', 'ot'] as $k): ?>
+                    <td class="num"><?php echo $hrs($col[$k] ?? 0); ?></td>
+                <?php endforeach; ?>
+                <td class="num"><?php echo $hrs($tt_totals['grand_total'] ?? 0); ?></td>
+            </tr></tfoot>
         </table>
-        <?php echo tt_build_signature_block( $post_id, true ); ?>
+
+        <?php echo tt_build_signature_block($post_id, true); ?>
+
+        <?php /* ---------- Page 2: time worksheet ---------- */ ?>
+        <div class="page-break"></div>
+        <p class="org">Ohio Arts Council &middot; Biweekly Employee Timesheet</p>
+        <h1>Time Worksheet</h1>
+        <?php echo $meta_line; ?>
+
+        <h2>Hours Worked</h2>
+        <table class="grid">
+            <thead><tr>
+                <th>Date</th>
+                <?php for ($n = 1; $n <= TT_SHIFTS; $n++): ?>
+                    <th class="time pair-start">In <?php echo $n; ?></th><th class="time">Out <?php echo $n; ?></th>
+                <?php endfor; ?>
+                <th class="num pair-start">Total Hours</th>
+            </tr></thead>
+            <tbody>
+            <?php for ($i = 0; $i < 14; $i++):
+                $d = $tt_data['days'][$i]; ?>
+                <tr>
+                    <td><?php echo esc_html($day_label($d['date'], $i)); ?></td>
+                    <?php foreach ($d['shifts'] as $s): ?>
+                        <td class="time pair-start"><?php echo esc_html(tt_pdf_time($s['in'])); ?></td>
+                        <td class="time"><?php echo esc_html(tt_pdf_time($s['out'])); ?></td>
+                    <?php endforeach; ?>
+                    <td class="num pair-start"><?php echo $hrs($by_day[$i]['reg'] ?? 0); ?></td>
+                </tr>
+            <?php endfor; ?>
+            </tbody>
+            <tfoot><tr>
+                <th colspan="<?php echo 1 + 2 * TT_SHIFTS; ?>" style="text-align:right;">Total hours worked</th>
+                <td class="num pair-start"><?php echo $hrs($col['reg'] ?? 0); ?></td>
+            </tr></tfoot>
+        </table>
+        <p class="note">Total Hours is time worked from the In/Out pairs (the Regular column on page 1). Leave and overtime are on page 1.</p>
     </body>
     </html>
     <?php
-    $html = ob_get_clean();
-
-    // Stream with Dompdf
-    $dompdf = new Dompdf();
-    $dompdf->loadHtml($html);
-    $dompdf->setPaper('letter', 'portrait');
-    $dompdf->render();
-    $slug = sanitize_title(get_the_title($post_id));
-    $dompdf->stream($slug.'.pdf', ['Attachment' => true]);
-    exit;
-});
+    return ob_get_clean();
+}
 
 
 
@@ -1474,8 +1566,7 @@ function tt_render_nav_bar($active = 'entry'){
     ];
 
     ob_start();
-    // data-html2canvas-ignore keeps the nav out of the browser-generated PDF.
-    echo '<nav class="tt-nav" aria-label="Time Tracker navigation" data-html2canvas-ignore="true">';
+    echo '<nav class="tt-nav" aria-label="Time Tracker navigation">';
     $first = true;
     foreach($links as $key => $link){
         if(!$link['show']) continue;
@@ -1754,7 +1845,7 @@ function tt_render_timesheet_content_from_meta($content){
     // Employee: Withdraw if submitted and not approved
     if($is_employee_owner && $state==='submitted'){
         $withdraw_url = wp_nonce_url(admin_url('admin-post.php?action=tt_employee_withdraw&timesheet_id='.$post->ID), 'tt_employee_withdraw_'.$post->ID);
-        $actions_html .= ' <a class="button tt-no-print" data-html2canvas-ignore="true" href="'.esc_url($withdraw_url).'" onclick="return confirm(\'Withdraw submission and return to Draft?\');">Withdraw Submission</a>';
+        $actions_html .= ' <a class="button tt-no-print" href="'.esc_url($withdraw_url).'" onclick="return confirm(\'Withdraw submission and return to Draft?\');">Withdraw Submission</a>';
     }
 
     // Assigned manager/Admin: Approve + Request Changes while submitted; on an approved sheet,
@@ -1763,7 +1854,7 @@ function tt_render_timesheet_content_from_meta($content){
     $locked_for_me = ($state === 'approved' && tt_user_can_manage_timesheet($post->ID) && !tt_user_can_unapprove($post->ID));
     if($locked_for_me){
         $lock = tt_payroll_lock_date($post->ID);
-        $actions_html .= ' <span class="tt-no-print" data-html2canvas-ignore="true" style="color:#555;">&#128274; Locked'.($lock ? ' since '.esc_html($lock->format('M j, Y')) : '')
+        $actions_html .= ' <span class="tt-no-print" style="color:#555;">&#128274; Locked'.($lock ? ' since '.esc_html($lock->format('M j, Y')) : '')
             .': the pay period ended more than 7 days ago. Contact an administrator if it must be corrected.</span>';
     }
     if( tt_user_can_manage_timesheet($post->ID) && in_array($state, ['submitted','approved'], true) && !$locked_for_me ){
@@ -1772,12 +1863,11 @@ function tt_render_timesheet_content_from_meta($content){
         $admin_override = $is_approved && tt_is_payroll_locked($post->ID);
         if(!$is_approved){
             $approve_url = wp_nonce_url(admin_url('admin-post.php?action=tt_manager_action&do=approve&timesheet_id='.$post->ID), 'tt_manager_action_approve_'.$post->ID);
-            $actions_html .= ' <a class="button button-primary tt-no-print" data-html2canvas-ignore="true" href="'.esc_url($approve_url).'" onclick="return confirm(\'Approve this timesheet?\');">Approve</a>';
+            $actions_html .= ' <a class="button button-primary tt-no-print" href="'.esc_url($approve_url).'" onclick="return confirm(\'Approve this timesheet?\');">Approve</a>';
         }
         // The manager must say what to fix; the employee makes the corrections.
-        // Kept out of print/PDF: html2canvas ignores the closed <details> state and paints the
-        // hidden form on top of the title and first table row.
-        $changes_form = '<details id="tt-request-changes" class="tt-no-print" data-html2canvas-ignore="true" style="margin-top:10px;"><summary class="button" style="display:inline-block;cursor:pointer;">'
+        // Hidden when printing from the browser (.tt-no-print).
+        $changes_form = '<details id="tt-request-changes" class="tt-no-print" style="margin-top:10px;"><summary class="button" style="display:inline-block;cursor:pointer;">'
             .($is_approved ? 'Un-approve &amp; Send Back' : 'Request Changes').'</summary>'
             .'<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:8px;"'
             .($is_approved ? ' onsubmit="return confirm(\'Withdraw your approval and send this timesheet back to the employee?\');"' : '').'>'
@@ -1803,8 +1893,8 @@ function tt_render_timesheet_content_from_meta($content){
 
     $actions_html .= '</div>';
 
-    // The theme already prints the title as the page header, so keep this copy out of print/PDF.
-    $title = '<h2 class="tt-no-print" data-html2canvas-ignore="true" style="margin-top:0;">'.esc_html(get_the_title($post)).'</h2>';
+    // The theme already prints the title as the page header, so keep this copy out of print.
+    $title = '<h2 class="tt-no-print" style="margin-top:0;">'.esc_html(get_the_title($post)).'</h2>';
     $table_html = function_exists('tt_build_timesheet_html') ? tt_build_timesheet_html($tt_data, $tt_totals) : '';
     if(!$table_html){
         // Fallback: show raw JSON if builder missing (should not happen)
@@ -1813,7 +1903,7 @@ function tt_render_timesheet_content_from_meta($content){
 
     $sig_html = function_exists('tt_build_signature_block') ? tt_build_signature_block( get_the_ID() ) : '';
 
-    // History (website only; hidden from print and both PDF paths). Anyone who reached this
+    // History (website only; hidden from print and not in the PDF). Anyone who reached this
     // page passed tt_user_can_view_timesheet: the employee, their manager, or an admin.
     $history_html = tt_audit_history_html($post->ID);
 

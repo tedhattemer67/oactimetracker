@@ -290,7 +290,7 @@ function tt_audit_history_html($tsid) {
     $rows = tt_audit_rows_for($tsid);
     $cell = 'padding:6px 10px; border:1px solid #ddd; vertical-align:top;';
     $html = '<style>@media print{.tt-history{display:none!important}}</style>'
-        . '<div class="tt-history" data-html2canvas-ignore="true" style="margin-top:28px;">'
+        . '<div class="tt-history" style="margin-top:28px;">'
         . '<h4 style="margin:0 0 8px; font-size:14px; font-weight:700; border-bottom:2px solid #ddd; padding-bottom:6px;">History</h4>';
     if (!$rows) {
         return $html . '<p style="color:#777; font-style:italic; font-size:13px;">No history recorded yet. (Activity before the history feature was added isn\'t available.)</p></div>';
