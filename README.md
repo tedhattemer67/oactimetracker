@@ -95,9 +95,12 @@ Entries live in their own database table (`wp_tt_audit_log`), so they remain aft
 
 ## PDF downloads
 
-The **in-browser PDF button** on a single timesheet page depends on the site's theme, not this plugin. The theme's single-timesheet template must include a button with the ID `pdf-button` (or `pdf-button-v2`) and wrap the printable timesheet in an element with the ID `printable-area`. The plugin loads `js/pdf-print.js` (and html2pdf.js from cdnjs) on single timesheet pages and wires up that button. If the theme changes, add that markup to the new theme's template or the button won't appear.
+Timesheet PDFs are built on the server with Dompdf (`tt_build_pdf_html()` in `oa-time-tracker.php`), on US Letter, portrait, two pages:
 
-The plugin also generates PDFs on the server with Dompdf, which doesn't depend on the theme. Admins get a **Download PDF (server-side)** button in the **View & Print** box of the timesheet editor, and again in the notice shown after saving. The download requires login. Only the employee, their assigned manager, editors and admins can download a sheet.
+1. **Summary:** employee, supervisor, pay period and status; daily hours by category (Regular, leave, Overtime, Daily Total) with totals; and the signatures.
+2. **Time worksheet:** every day's Time In/Out pairs (always all four) and hours worked, with a total.
+
+The **PDF button** on a single timesheet page comes from the site's theme: its single-timesheet template must include a button with the ID `pdf-button` (or `pdf-button-v2`). The plugin's `js/pdf-print.js` makes that button download the PDF above. If the theme changes, add that button to the new theme's template or it won't appear. Admins also get a **Download PDF** button in the **View & Print** box of the timesheet editor, and again in the notice shown after saving. The download requires login. Only the employee, their assigned manager, editors and admins can download a sheet.
 
 ## Filters
 
