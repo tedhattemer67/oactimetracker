@@ -804,6 +804,8 @@ function tt_build_signature_block( $post_id, $for_pdf = false ) {
     };
 
     $flags = tt_signoff_flags( $post_id );
+    // The PDF uses Helvetica (a core PDF font), which has no ✓ glyph; green text says "signed" there.
+    $check = $for_pdf ? '' : '&#10003; ';
 
     $emp_row = '';
     if ( $emp_signed && $emp_signed_by ) {
@@ -815,7 +817,7 @@ function tt_build_signature_block( $post_id, $for_pdf = false ) {
             $emp_cert = 'Submitted on the employee\'s behalf by ' . $user_name( $emp_signed_by ) . '. ' . $emp_cert;
         }
         $emp_row = '<tr style="color:#006622;">'
-            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">&#10003; Employee</td>'
+            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">' . $check . 'Employee</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . $emp_who . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . esc_html( $fmt_dt( $emp_signed_at ) ) . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd; font-size:11px; color:#555;">' . $emp_cert . '</td>'
@@ -839,7 +841,7 @@ function tt_build_signature_block( $post_id, $for_pdf = false ) {
             $mgr_cert = 'The approver also submitted this timesheet on the employee\'s behalf. ' . $mgr_cert;
         }
         $mgr_row = '<tr style="color:#006622;">'
-            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">&#10003; Manager</td>'
+            . '<td style="padding:10px 14px; border:1px solid #ddd; font-weight:600; white-space:nowrap;">' . $check . 'Manager</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . $mgr_who . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd;">' . esc_html( $fmt_dt( $mgr_signed_at ) ) . '</td>'
             . '<td style="padding:10px 14px; border:1px solid #ddd; font-size:11px; color:#555;">' . $mgr_cert . '</td>'
@@ -1241,16 +1243,30 @@ add_action('template_redirect', function(){
     }
 
     // Stream with Dompdf: page 1 summary, page 2 time worksheet (US Letter, portrait).
-    $dompdf = new Dompdf();
-    $dompdf->loadHtml(tt_build_pdf_html($post_id));
-    $dompdf->setPaper('letter', 'portrait');
-    $dompdf->render();
-    // "Page 1 of 2" footer, bottom right. Letter portrait is 612 x 792 pt.
-    $dompdf->getCanvas()->page_text(500, 765, 'Page {PAGE_NUM} of {PAGE_COUNT}', $dompdf->getFontMetrics()->getFont('DejaVu Sans'), 8, [0.4, 0.4, 0.4]);
+    $dompdf = tt_render_pdf(tt_build_pdf_html($post_id));
     $slug = sanitize_title(get_the_title($post_id));
     $dompdf->stream($slug.'.pdf', ['Attachment' => true]);
     exit;
 });
+
+/**
+ * Render PDF HTML on US Letter, portrait. A "{{PAGES}}" placeholder becomes the page count:
+ * Dompdf has no counter(pages), so it renders once to count, then again with the number.
+ */
+function tt_render_pdf($html) {
+    $render = function ($h) {
+        $d = new Dompdf();
+        $d->loadHtml($h);
+        $d->setPaper('letter', 'portrait');
+        $d->render();
+        return $d;
+    };
+    $dompdf = $render(str_replace('{{PAGES}}', '0', $html));
+    if (strpos($html, '{{PAGES}}') !== false) {
+        $dompdf = $render(str_replace('{{PAGES}}', (string)$dompdf->getCanvas()->get_page_count(), $html));
+    }
+    return $dompdf;
+}
 
 /** Link that downloads a timesheet's PDF (checked by the template_redirect handler above). */
 function tt_pdf_url($post_id) {
@@ -1308,7 +1324,9 @@ function tt_build_pdf_html($post_id) {
         <meta charset="<?php echo esc_attr(get_bloginfo('charset')); ?>">
         <style>
             @page { margin: 0.5in 0.5in 0.6in; }
-            body { font-family: 'DejaVu Sans', sans-serif; font-size: 10px; color: #222; }
+            /* Helvetica is a PDF core font: every viewer has it, so nothing is embedded. (The
+               vendored Dompdf ships DejaVu metrics but not the .ttf files, which garbles text.) */
+            body { font-family: Helvetica, sans-serif; font-size: 10px; color: #222; }
             .org { font-size: 9px; color: #555; margin: 0 0 2px; }
             h1 { font-size: 16px; margin: 0 0 6px; }
             h2 { font-size: 13px; margin: 14px 0 6px; }
@@ -1323,10 +1341,22 @@ function tt_build_pdf_html($post_id) {
             .meta td { padding: 2px 8px 2px 0; border: 0; }
             .page-break { page-break-before: always; }
             .tt-signature-block { page-break-inside: avoid; }
+            /* The block's inline font-weight:600 has no Helvetica face, so Dompdf would fall back to Times. */
+            .tt-signature-block td:first-child { font-weight: bold !important; }
             .note { font-size: 9px; color: #555; margin-top: 6px; }
+            /* "Page 1 of 2" on every page. (Canvas page_text falls back to DejaVu, which isn't shipped.)
+               Dompdf has no counter(pages), so the total is filled in by tt_render_pdf(). */
+            .pdf-footer { position: fixed; bottom: -0.35in; right: 0; font-size: 8px; color: #666; }
+            .pdf-footer .pagenum:before { content: counter(page); }
+            /* Match the signature block (inline-styled for the web page) to the rest of the PDF. */
+            .tt-signature-block h4 { font-size: 13px !important; }
+            .tt-signature-block table { font-size: 10px !important; }
+            .tt-signature-block th, .tt-signature-block td { padding: 5px 6px !important; }
         </style>
     </head>
     <body>
+        <?php /* Dompdf has no counter(pages); the PDF handler renders twice and fills in {{PAGES}}. */ ?>
+        <div class="pdf-footer">Page <span class="pagenum"></span> of {{PAGES}}</div>
         <?php /* ---------- Page 1: summary ---------- */ ?>
         <p class="org">Ohio Arts Council &middot; Biweekly Employee Timesheet</p>
         <h1><?php echo esc_html($title); ?></h1>
