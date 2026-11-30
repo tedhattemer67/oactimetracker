@@ -391,3 +391,11 @@
     display: none !important;
   }
 }
+
+/* Interactive controls on the single timesheet view (manager/employee actions):
+   hidden when printing. The browser PDF skips them via data-html2canvas-ignore. */
+@media print {
+  .tt-no-print {
+    display: none !important;
+  }
+}

@@ -1701,7 +1701,7 @@ function tt_render_timesheet_content_from_meta($content){
     // Employee: Withdraw if submitted and not approved
     if($is_employee_owner && $state==='submitted'){
         $withdraw_url = wp_nonce_url(admin_url('admin-post.php?action=tt_employee_withdraw&timesheet_id='.$post->ID), 'tt_employee_withdraw_'.$post->ID);
-        $actions_html .= ' <a class="button" href="'.esc_url($withdraw_url).'" onclick="return confirm(\'Withdraw submission and return to Draft?\');">Withdraw Submission</a>';
+        $actions_html .= ' <a class="button tt-no-print" data-html2canvas-ignore="true" href="'.esc_url($withdraw_url).'" onclick="return confirm(\'Withdraw submission and return to Draft?\');">Withdraw Submission</a>';
     }
 
     // Assigned manager/Admin: Approve + Request Changes while submitted; on an approved sheet,
@@ -1710,7 +1710,7 @@ function tt_render_timesheet_content_from_meta($content){
     $locked_for_me = ($state === 'approved' && tt_user_can_manage_timesheet($post->ID) && !tt_user_can_unapprove($post->ID));
     if($locked_for_me){
         $lock = tt_payroll_lock_date($post->ID);
-        $actions_html .= ' <span style="color:#555;">&#128274; Locked'.($lock ? ' since '.esc_html($lock->format('M j, Y')) : '')
+        $actions_html .= ' <span class="tt-no-print" data-html2canvas-ignore="true" style="color:#555;">&#128274; Locked'.($lock ? ' since '.esc_html($lock->format('M j, Y')) : '')
             .': the pay period ended more than 7 days ago. Contact an administrator if it must be corrected.</span>';
     }
     if( tt_user_can_manage_timesheet($post->ID) && in_array($state, ['submitted','approved'], true) && !$locked_for_me ){
@@ -1719,10 +1719,12 @@ function tt_render_timesheet_content_from_meta($content){
         $admin_override = $is_approved && tt_is_payroll_locked($post->ID);
         if(!$is_approved){
             $approve_url = wp_nonce_url(admin_url('admin-post.php?action=tt_manager_action&do=approve&timesheet_id='.$post->ID), 'tt_manager_action_approve_'.$post->ID);
-            $actions_html .= ' <a class="button button-primary" href="'.esc_url($approve_url).'" onclick="return confirm(\'Approve this timesheet?\');">Approve</a>';
+            $actions_html .= ' <a class="button button-primary tt-no-print" data-html2canvas-ignore="true" href="'.esc_url($approve_url).'" onclick="return confirm(\'Approve this timesheet?\');">Approve</a>';
         }
         // The manager must say what to fix; the employee makes the corrections.
-        $changes_form = '<details id="tt-request-changes" style="margin-top:10px;"><summary class="button" style="display:inline-block;cursor:pointer;">'
+        // Kept out of print/PDF: html2canvas ignores the closed <details> state and paints the
+        // hidden form on top of the title and first table row.
+        $changes_form = '<details id="tt-request-changes" class="tt-no-print" data-html2canvas-ignore="true" style="margin-top:10px;"><summary class="button" style="display:inline-block;cursor:pointer;">'
             .($is_approved ? 'Un-approve &amp; Send Back' : 'Request Changes').'</summary>'
             .'<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:8px;"'
             .($is_approved ? ' onsubmit="return confirm(\'Withdraw your approval and send this timesheet back to the employee?\');"' : '').'>'
@@ -1748,7 +1750,8 @@ function tt_render_timesheet_content_from_meta($content){
 
     $actions_html .= '</div>';
 
-    $title = '<h2 style="margin-top:0;">'.esc_html(get_the_title($post)).'</h2>';
+    // The theme already prints the title as the page header, so keep this copy out of print/PDF.
+    $title = '<h2 class="tt-no-print" data-html2canvas-ignore="true" style="margin-top:0;">'.esc_html(get_the_title($post)).'</h2>';
     $table_html = function_exists('tt_build_timesheet_html') ? tt_build_timesheet_html($tt_data, $tt_totals) : '';
     if(!$table_html){
         // Fallback: show raw JSON if builder missing (should not happen)
