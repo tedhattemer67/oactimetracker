@@ -58,12 +58,17 @@ function tt_demo_periods($count) {
     return $out;
 }
 
-/** 14 days of plausible hours. $partial_until stops filling at that date (for the in-progress period). */
-function tt_demo_days($start, $partial_until = null) {
+/**
+ * 14 days of plausible hours. $partial_until stops filling at that date (for the in-progress period).
+ * Most worked days use 2 In/Out pairs; ~1 in 5 uses 3 and ~1 in 10 uses 4. $first_extra (0, 3 or 4)
+ * forces that many pairs on the first worked day, so a given sheet is sure to show them.
+ */
+function tt_demo_days($start, $partial_until = null, $first_extra = 0) {
     $days = [];
     $d = new DateTime($start);
     $off_day = mt_rand(0, 3) === 0 ? mt_rand(1, 12) : -1; // ~1 in 4 sheets has a PTO day
     $off_col = ['vac', 'vac', 'sick', 'pers'][mt_rand(0, 3)];
+    $worked  = 0;
     for ($i = 0; $i < 14; $i++) {
         $iso = $d->format('Y-m-d');
         $row = ['date' => $iso, 'shifts' => [],
@@ -79,11 +84,35 @@ function tt_demo_days($start, $partial_until = null) {
                 $back_min  = $lunch_min + [30, 30, 60][mt_rand(0, 2)];
                 $end_min   = $back_min + (8 * 60 - ($lunch_min - $start_min));
                 if (mt_rand(0, 9) === 0) $end_min += 60; // the occasional long day
+                $segs = [[$start_min, $lunch_min], [$back_min, $end_min]];
+
+                $roll  = mt_rand(0, 9);
+                $pairs = $roll === 9 ? 4 : ($roll >= 7 ? 3 : 2);
+                if ($worked === 0 && $first_extra) $pairs = $first_extra;
+                $worked++;
+
+                if ($pairs >= 3) {
+                    if (mt_rand(0, 1)) {
+                        // Out mid-afternoon for an appointment, stay later to make up the time.
+                        $at  = $back_min + [90, 120][mt_rand(0, 1)];
+                        $gap = [60, 90][mt_rand(0, 1)];
+                        $segs = [$segs[0], [$back_min, $at], [$at + $gap, $end_min + $gap]];
+                    } else {
+                        // Leave two hours early, come back for a 6–8 pm evening event.
+                        $segs[1][1] -= 120;
+                        $segs[] = [18 * 60, 20 * 60];
+                    }
+                }
+                if ($pairs === 4) {
+                    // Also step out mid-morning; add the time to the end of the day.
+                    $at  = $start_min + [90, 120][mt_rand(0, 1)];
+                    $gap = [30, 45][mt_rand(0, 1)];
+                    array_splice($segs, 0, 1, [[$start_min, $at], [$at + $gap, $lunch_min]]);
+                    $segs[count($segs) - 1][1] += $gap;
+                }
+
                 $fmt = function ($m) { return sprintf('%02d:%02d', intdiv($m, 60), $m % 60); };
-                $row['shifts'] = [
-                    ['in' => $fmt($start_min), 'out' => $fmt($lunch_min)],
-                    ['in' => $fmt($back_min),  'out' => $fmt($end_min)],
-                ];
+                foreach ($segs as $s) $row['shifts'][] = ['in' => $fmt($s[0]), 'out' => $fmt($s[1])];
             }
         }
         $days[] = $row;
@@ -137,7 +166,10 @@ function tt_demo_seed($periods = 6, $password = 'demo') {
                     'period_start' => $start,
                     'employee'     => $emp_name,
                     'supervisor'   => $mgr_name,
-                    'days'         => tt_demo_days($start, $start === $current ? $today : null),
+                    // In the current and last periods, every sheet opens with a 3- or 4-pair day so
+                    // the extra Time In/Out columns show whichever sheet the demo opens.
+                    'days'         => tt_demo_days($start, $start === $current ? $today : null,
+                                                   $from_end <= 1 ? ($e_idx % 2 ? 3 : 4) : 0),
                 ];
                 $totals = tt_calculate_totals($data);
                 $title  = (new DateTime($end))->format('n-j-Y') . '-' . strtoupper(str_replace(' ', '-', $emp_name));
