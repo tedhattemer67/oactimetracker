@@ -682,6 +682,7 @@ add_action('save_post_timesheet', function ($post_id) {
     // Edits to a submitted/approved sheet invalidate both signatures: send it back so the
     // employee reviews and re-certifies (same rule as a manager's Request Changes).
     $state = get_post_meta($post_id, 'tt_state', true);
+    $was_approved = ($state === 'approved');
     $admin_note = sanitize_textarea_field(wp_unslash($_POST['tt_admin_changes_note'] ?? ''));
     if ($changed && in_array($state, ['submitted', 'approved'], true)) {
         update_post_meta($post_id, 'tt_state', 'needs_changes');
@@ -713,7 +714,8 @@ add_action('save_post_timesheet', function ($post_id) {
         ], function ($v) { return $v !== '' && $v !== [] && $v !== false; }));
     }
     if (!empty($reopened)) {
-        tt_notify_employee_changes_requested($post_id, $admin_note);
+        tt_notify_employee_changes_requested($post_id, $admin_note, $was_approved);
+        if ($was_approved) tt_notify_approval_watchers_withdrawn($post_id, $admin_note);
     }
 
     // Keep the front-end view + PDF source in sync with admin edits by regenerating
@@ -1629,6 +1631,22 @@ function tt_register_settings(){
         'sanitize_callback' => 'esc_url_raw',
         'default'           => '',
     ]);
+    register_setting('tt_settings_group', 'tt_approval_notify_users', [
+        'type'              => 'array',
+        'sanitize_callback' => 'tt_sanitize_user_ids',
+        'default'           => [],
+    ]);
+}
+
+/** A list of existing user IDs (unchecked boxes post nothing, so a missing value means none). */
+function tt_sanitize_user_ids($ids){
+    $ids = array_unique(array_filter(array_map('intval', (array) $ids)));
+    return array_values(array_filter($ids, 'get_userdata'));
+}
+
+/** Users emailed whenever a timesheet is approved (e.g. Human Resources). */
+function tt_approval_notify_user_ids(){
+    return tt_sanitize_user_ids(get_option('tt_approval_notify_users', []));
 }
 
 function tt_render_settings_page(){
@@ -1666,6 +1684,33 @@ function tt_render_settings_page(){
                         <p class="description">
                             Full URL of the page where you placed the <code>[tt_manager_dashboard]</code> shortcode.
                             Timesheet Managers are sent here after login and whenever they try to open wp-admin.
+                        </p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">Notify on approval</th>
+                    <td>
+                        <fieldset>
+                            <legend class="screen-reader-text">Notify on approval</legend>
+                            <!-- Posts something even with every box unchecked, so unchecking all saves "none". -->
+                            <input type="hidden" name="tt_approval_notify_users[]" value="0">
+                            <?php
+                            $notify = tt_approval_notify_user_ids();
+                            $admins = get_users(['role' => 'administrator', 'orderby' => 'display_name']);
+                            foreach ($admins as $a): ?>
+                                <label style="display:block;margin-bottom:4px;">
+                                    <input type="checkbox" name="tt_approval_notify_users[]"
+                                           value="<?php echo intval($a->ID); ?>" <?php checked(in_array($a->ID, $notify, true)); ?>>
+                                    <?php echo esc_html($a->display_name); ?>
+                                    <span class="description">(<?php echo esc_html($a->user_login); ?>, <?php echo esc_html($a->user_email); ?>)</span>
+                                </label>
+                            <?php endforeach; ?>
+                            <?php if (!$admins): ?><p>No administrators found.</p><?php endif; ?>
+                        </fieldset>
+                        <p class="description">
+                            Each checked administrator (for example Human Resources) is emailed whenever a manager approves a timesheet,
+                            and again if that approval is later withdrawn.
+                            No one is emailed about an approval they made themselves.
                         </p>
                     </td>
                 </tr>
@@ -2024,6 +2069,7 @@ function tt_manager_action_handler(){
             'total'         => tt_audit_total(get_post_meta($tsid, 'tt_totals', true)),
         ], function($v){ return $v !== false; }));
         tt_notify_employee_approved($tsid);
+        tt_notify_approval_watchers($tsid);
     } elseif($action === 'request_changes'){
         $note = sanitize_textarea_field(wp_unslash($_POST['tt_changes_note'] ?? ''));
         if($note === ''){
@@ -2044,6 +2090,7 @@ function tt_manager_action_handler(){
         if($state_before === 'approved' && tt_is_payroll_locked($tsid)) $audit['after_lock'] = true; // an admin override
         tt_audit_log($state_before === 'approved' ? 'unapproved' : 'changes_requested', $tsid, $audit);
         tt_notify_employee_changes_requested($tsid, $note, $state_before === 'approved');
+        if($state_before === 'approved') tt_notify_approval_watchers_withdrawn($tsid, $note);
     } else {
         wp_die('Unknown action');
     }
@@ -2158,6 +2205,65 @@ function tt_notify_employee_approved($tsid) {
         . "$approver approved your timesheet for $period. No action is needed.\n\n"
         . "View it:\n" . get_permalink($tsid) . "\n";
     return tt_send_mail($employee_uid, $subject, $body);
+}
+
+/** To each user picked under Settings → Notify on approval (e.g. HR): a timesheet was approved. */
+function tt_notify_approval_watchers($tsid) {
+    $watchers = tt_approval_notify_user_ids();
+    if (!$watchers) return;
+    $employee_uid = tt_timesheet_employee_id($tsid);
+    $employee = tt_user_display_name($employee_uid, 'An employee');
+    $period   = tt_period_label($tsid);
+    $approver = tt_user_display_name(get_post_meta($tsid, 'tt_manager_signed_by', true), 'A manager');
+    $totals   = get_post_meta($tsid, 'tt_totals', true);
+    $col      = is_array($totals) && is_array($totals['by_column'] ?? null) ? $totals['by_column'] : [];
+    $fmt      = function ($k) use ($col) { return number_format(floatval($col[$k] ?? 0), 2); };
+
+    $lines = '';
+    foreach (['reg' => 'Regular', 'vac' => 'Vacation', 'sick' => 'Sick', 'pers' => 'Personal',
+              'hol' => 'Holiday', 'unp' => 'Unpaid', 'ot' => 'Overtime'] as $k => $label) {
+        if ($k === 'reg' || floatval($col[$k] ?? 0) != 0) $lines .= sprintf("  %-9s %s\n", $label . ':', $fmt($k));
+    }
+    $total = number_format(floatval(is_array($totals) ? ($totals['grand_total'] ?? 0) : 0), 2);
+
+    $subject = "Timesheet approved: $employee, $period";
+    foreach ($watchers as $uid) {
+        if ($uid === $employee_uid) continue; // they already get the employee's own email
+        $body = "Hello " . tt_user_display_name($uid, 'there') . ",\n\n"
+            . "$approver approved $employee's timesheet for $period.\n\n"
+            . "Hours:\n" . $lines . "  Total:    $total\n\n"
+            . "View it:\n" . get_permalink($tsid) . "\n";
+        tt_send_mail($uid, $subject, $body);
+    }
+}
+
+/**
+ * To the same users (Settings → Notify on approval): an approved timesheet was sent back to
+ * the employee, so the hours they were told about may change. Sent on any withdrawal, by a
+ * manager or an admin, before or after the payroll lock.
+ */
+function tt_notify_approval_watchers_withdrawn($tsid, $note) {
+    $watchers = tt_approval_notify_user_ids();
+    if (!$watchers) return;
+    $employee_uid = tt_timesheet_employee_id($tsid);
+    $employee = tt_user_display_name($employee_uid, 'An employee');
+    $period   = tt_period_label($tsid);
+    $by       = tt_user_display_name(get_current_user_id(), 'A manager');
+    $locked   = tt_is_payroll_locked($tsid)
+        ? "Note: this pay period is past the payroll lock, so payroll may already have used the approved hours.\n\n"
+        : '';
+
+    $subject = "Approval withdrawn: $employee, $period";
+    foreach ($watchers as $uid) {
+        if ($uid === $employee_uid) continue; // they already get the employee's own email
+        $body = "Hello " . tt_user_display_name($uid, 'there') . ",\n\n"
+            . "$by withdrew the approval of $employee's timesheet for $period and sent it back to them for changes. "
+            . "Don't rely on the hours from the earlier approval email; you'll get a new one when it's approved again.\n\n"
+            . "Reason given:\n" . $note . "\n\n"
+            . $locked
+            . "View it:\n" . get_permalink($tsid) . "\n";
+        tt_send_mail($uid, $subject, $body);
+    }
 }
 
 

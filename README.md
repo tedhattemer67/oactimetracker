@@ -39,7 +39,8 @@ Plain-text emails go out from `communications@ohioartscouncil.org` (sent through
 |---|---|
 | An employee submits a timesheet | The employee's assigned manager |
 | A manager requests changes (or an admin edits a signed sheet) | The employee, with the manager's note and a link to fix it |
-| A manager approves a timesheet | The employee |
+| A manager approves a timesheet | The employee, and each administrator checked under **Settings → Notify on approval** (e.g. Human Resources), with the hours by category |
+| A manager or admin withdraws an approval | The employee (as above), and the same **Notify on approval** administrators, with the reason |
 
 Emails go to the address on each user's WordPress account. Nobody is emailed about their own action, and nothing is sent to a manager for an employee who has no manager assigned. A failed send never blocks the action. To change the sender, use the `tt_mail_from` filter. It must match the account WP Mail SMTP is authenticated as.
 
