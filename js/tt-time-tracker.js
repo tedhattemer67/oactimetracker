@@ -198,7 +198,7 @@
             <td><select name="unpaid_${i}" class="unp">` +
               Array.from({length:17},(_,n)=>`<option value="${(n*0.5).toFixed(1)}">${(n*0.5).toFixed(1)}</option>`).join('') +
             `</select></td>
-            <td><select name="overtime_${i}" class="ot">` +
+            <td><select name="overtime_${i}" class="ot" aria-label="Comp time hours, ${lbl}">` + /* Comp Time; field keeps its old "overtime" name */
               Array.from({length:17},(_,n)=>`<option value="${(n*0.5).toFixed(1)}">${(n*0.5).toFixed(1)}</option>`).join('') +
             `</select></td>
             <td class="pto-total">0.00</td>
@@ -316,7 +316,7 @@
         const row = days[i] || {};
         const shifts = Array.isArray(row.shifts) ? row.shifts : [];
 
-        // Holiday/unpaid/overtime selects use toFixed(1) option values ("0.0","0.5","1.0"…).
+        // Holiday/unpaid/comp time selects use toFixed(1) option values ("0.0","0.5","1.0"…).
         // PHP floatval() returns bare floats (0, 0.5, 1…) which don't match those
         // strings, causing selects to silently reset to 0, so normalise them to one
         // decimal place. Vacation/sick/personal are typed fields: blank when zero.

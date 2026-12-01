@@ -105,11 +105,11 @@ function tt_audit_log($event, $tsid, array $details = [], $employee_id = null) {
 
 // --- Cell-by-cell differences ---------------------------------------------------------
 
-/** Leave/overtime columns. Time In/Out pairs are diffed separately (see tt_audit_diff). */
+/** Leave/comp time columns. Time In/Out pairs are diffed separately (see tt_audit_diff). */
 function tt_audit_field_labels() {
     return [
         'vac' => 'Vacation', 'sick' => 'Sick', 'pers' => 'Personal', 'hol' => 'Holiday',
-        'unp' => 'Unpaid', 'ot' => 'Overtime',
+        'unp' => 'Unpaid', 'ot' => 'Comp Time',
     ];
 }
 
@@ -127,7 +127,7 @@ function tt_audit_fmt_value($v, $is_time = false) {
 /**
  * Every cell that differs between two tt_data arrays, as
  * [['day' => 'Tue 11/4', 'field' => 'Time Out 1', 'from' => '4:30 PM', 'to' => '5:00 PM'], ...].
- * Days are matched by position (day 1 ↔ day 1). Leave/overtime 0 and blank count as equal.
+ * Days are matched by position (day 1 ↔ day 1). Leave/comp time 0 and blank count as equal.
  */
 function tt_audit_diff($old, $new) {
     $old = is_array($old) ? tt_sanitize_timesheet($old) : tt_sanitize_timesheet([]);
