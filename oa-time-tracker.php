@@ -165,7 +165,7 @@ function oac_time_tracker_shortcode(){
           <thead><tr>
             <th>Date</th><th>Regular Hours</th><th>Vacation</th>
             <th>Sick Leave</th><th>Personal Leave</th><th>Holiday Leave</th>
-            <th>Unpaid Leave</th><th>Overtime</th><th>Total</th>
+            <th>Unpaid Leave</th><th>Comp Time</th><th>Total</th>
           </tr></thead>
           <tbody class="pto-body"></tbody>
           <tfoot><tr>
@@ -352,6 +352,8 @@ function ttc_handle_submission(){
             'pers' => tt_clean_leave($_POST["personal_$i"] ?? 0),
             'hol'  => tt_clean_hours($_POST["holiday_$i"] ?? 0),
             'unp'  => tt_clean_hours($_POST["unpaid_$i"] ?? 0),
+            // Comp Time. Stored as 'ot' (field overtime_N) from before it was renamed; the agency
+            // doesn't pay overtime, extra hours are comp time. Only the labels changed.
             'ot'   => tt_clean_hours($_POST["overtime_$i"] ?? 0),
         ];
     }
@@ -528,7 +530,7 @@ function tt_render_timesheet_metabox(\WP_Post $post) {
             <th>'.esc_html__('Personal','oac').'</th>
             <th>'.esc_html__('Holiday','oac').'</th>
             <th>'.esc_html__('Unpaid','oac').'</th>
-            <th>'.esc_html__('Overtime','oac').'</th>
+            <th>'.esc_html__('Comp Time','oac').'</th>
             <th>'.esc_html__('Daily Total (preview)','oac').'</th>
           </tr></thead><tbody>';
 
@@ -570,7 +572,7 @@ function tt_render_timesheet_metabox(\WP_Post $post) {
     echo '<tr><th>'.esc_html__('Personal','oac').'</th><td class="tt-total-pers">0</td></tr>';
     echo '<tr><th>'.esc_html__('Holiday','oac').'</th><td class="tt-total-hol">0</td></tr>';
     echo '<tr><th>'.esc_html__('Unpaid','oac').'</th><td class="tt-total-unp">0</td></tr>';
-    echo '<tr><th>'.esc_html__('Overtime','oac').'</th><td class="tt-total-ot">0</td></tr>';
+    echo '<tr><th>'.esc_html__('Comp Time','oac').'</th><td class="tt-total-ot">0</td></tr>';
     echo '<tr><th>'.esc_html__('Grand Total','oac').'</th><td class="tt-total-grand">0</td></tr>';
     echo '</tbody></table>';
 
@@ -882,7 +884,7 @@ function tt_build_timesheet_html($clean, $totals) {
 
     $html = '<h3>Time Sheet</h3><table class="widefat" id="ts_format_table"><thead><tr>'
           .'<th>Date</th><th>Regular Hours</th><th>Vacation</th><th>Sick</th>'
-          .'<th>Personal</th><th>Holiday</th><th>Unpaid</th><th>Overtime</th><th>Total</th>'
+          .'<th>Personal</th><th>Holiday</th><th>Unpaid</th><th>Comp Time</th><th>Total</th>'
           .'</tr></thead><tbody>';
 
     // Per-day rows
@@ -996,7 +998,7 @@ function tt_sanitize_timesheet($data) {
     return $out;
 }
 
-/** A holiday/unpaid/overtime hours value: 0–24, rounded to the nearest half hour (as the form offers). */
+/** A holiday/unpaid/comp time hours value: 0–24, rounded to the nearest half hour (as the form offers). */
 function tt_clean_hours($v) {
     $h = is_numeric($v) ? (float)$v : 0.0;
     $h = min(24.0, max(0.0, $h));
@@ -1382,7 +1384,7 @@ function tt_build_pdf_html($post_id) {
             <thead><tr>
                 <th>Date</th><th class="num">Regular</th><th class="num">Vacation</th><th class="num">Sick</th>
                 <th class="num">Personal</th><th class="num">Holiday</th><th class="num">Unpaid</th>
-                <th class="num">Overtime</th><th class="num">Daily Total</th>
+                <th class="num">Comp Time</th><th class="num">Daily Total</th>
             </tr></thead>
             <tbody>
             <?php for ($i = 0; $i < 14; $i++):
@@ -1439,7 +1441,7 @@ function tt_build_pdf_html($post_id) {
                 <td class="num pair-start"><?php echo $hrs($col['reg'] ?? 0); ?></td>
             </tr></tfoot>
         </table>
-        <p class="note">Total Hours is time worked from the In/Out pairs (the Regular column on page 1). Leave and overtime are on page 1.</p>
+        <p class="note">Total Hours is time worked from the In/Out pairs (the Regular column on page 1). Leave and comp time are on page 1.</p>
     </body>
     </html>
     <?php
@@ -2221,17 +2223,17 @@ function tt_notify_approval_watchers($tsid) {
 
     $lines = '';
     foreach (['reg' => 'Regular', 'vac' => 'Vacation', 'sick' => 'Sick', 'pers' => 'Personal',
-              'hol' => 'Holiday', 'unp' => 'Unpaid', 'ot' => 'Overtime'] as $k => $label) {
-        if ($k === 'reg' || floatval($col[$k] ?? 0) != 0) $lines .= sprintf("  %-9s %s\n", $label . ':', $fmt($k));
+              'hol' => 'Holiday', 'unp' => 'Unpaid', 'ot' => 'Comp Time'] as $k => $label) {
+        if ($k === 'reg' || floatval($col[$k] ?? 0) != 0) $lines .= sprintf("  %-10s %s\n", $label . ':', $fmt($k));
     }
-    $total = number_format(floatval(is_array($totals) ? ($totals['grand_total'] ?? 0) : 0), 2);
+    $lines .= sprintf("  %-10s %s\n", 'Total:', number_format(floatval(is_array($totals) ? ($totals['grand_total'] ?? 0) : 0), 2));
 
     $subject = "Timesheet approved: $employee, $period";
     foreach ($watchers as $uid) {
         if ($uid === $employee_uid) continue; // they already get the employee's own email
         $body = "Hello " . tt_user_display_name($uid, 'there') . ",\n\n"
             . "$approver approved $employee's timesheet for $period.\n\n"
-            . "Hours:\n" . $lines . "  Total:    $total\n\n"
+            . "Hours:\n" . $lines . "\n"
             . "View it:\n" . get_permalink($tsid) . "\n";
         tt_send_mail($uid, $subject, $body);
     }
