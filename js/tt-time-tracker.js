@@ -70,6 +70,19 @@
     const SHIFTS_DEFAULT = parseInt(TT.shifts_default, 10) || 2;
     const SHOW_ALL_SHIFTS = !!TT.show_all_shifts;
 
+    // Vacation, sick and personal leave are typed in tenths of an hour, 0.1 up to LEAVE_MAX
+    // (8). The server rounds and caps the same way (tt_clean_leave).
+    const LEAVE_MAX = parseFloat(TT.leave_max) || 8;
+    // "" for zero/blank, else the hours to one decimal without trailing zeros ("0.3", "8").
+    function ttLeaveText(v){
+      const h = Math.min(LEAVE_MAX, Math.max(0, Math.round((parseFloat(v) || 0) * 10) / 10));
+      return h ? String(h) : '';
+    }
+    function ttLeaveInput(name, cls, label){
+      return `<input type="number" name="${name}" class="${cls} tt-leave" min="0" max="${LEAVE_MAX}" step="0.1"`
+           + ` inputmode="decimal" placeholder="0" aria-label="${label}">`;
+    }
+
     // The In/Out inputs of one row's shift n (1-based).
     function ttShift($row, n){
       return { $in: $row.find(`.tt-in[data-shift="${n}"]`), $out: $row.find(`.tt-out[data-shift="${n}"]`) };
@@ -178,15 +191,9 @@
           <tr>
             <td>${lbl}</td>
             <td class="pto-reg">0.00</td>
-            <td><select name="vacation_${i}" class="vac">` +
-              Array.from({length:17},(_,n)=>`<option value="${(n*0.5).toFixed(1)}">${(n*0.5).toFixed(1)}</option>`).join('') +
-            `</select></td>
-            <td><select name="sick_${i}" class="sick">` +
-              Array.from({length:17},(_,n)=>`<option value="${(n*0.5).toFixed(1)}">${(n*0.5).toFixed(1)}</option>`).join('') +
-            `</select></td>
-            <td><select name="personal_${i}" class="pers">` +
-              Array.from({length:17},(_,n)=>`<option value="${(n*0.5).toFixed(1)}">${(n*0.5).toFixed(1)}</option>`).join('') +
-            `</select></td>
+            <td>${ttLeaveInput(`vacation_${i}`, 'vac', `Vacation hours, ${lbl}`)}</td>
+            <td>${ttLeaveInput(`sick_${i}`, 'sick', `Sick leave hours, ${lbl}`)}</td>
+            <td>${ttLeaveInput(`personal_${i}`, 'pers', `Personal leave hours, ${lbl}`)}</td>
             <td><select name="holiday_${i}" class="hol"><option value="0.0">0</option><option value="8.0">8</option></select></td>
             <td><select name="unpaid_${i}" class="unp">` +
               Array.from({length:17},(_,n)=>`<option value="${(n*0.5).toFixed(1)}">${(n*0.5).toFixed(1)}</option>`).join('') +
@@ -199,6 +206,12 @@
         ptoBody.append(ptoRow);
       }
       $('.tt-in, .tt-out, .vac, .sick, .pers, .hol, .unp, .ot').on('change', recalcAll);
+      // Totals follow leave hours as they're typed; on leaving the field, snap the value to
+      // what will be saved (nearest 0.1, capped at LEAVE_MAX), e.g. 2.25 → 2.3, 12 → 8.
+      $('.tt-leave').on('input', recalcAll).on('change', function(){
+        this.value = ttLeaveText(this.value);
+        recalcAll();
+      });
       ttShowExtraShifts(false); // a fresh/blank grid starts with the default shifts again
       recalcAll();
     }
@@ -303,13 +316,13 @@
         const row = days[i] || {};
         const shifts = Array.isArray(row.shifts) ? row.shifts : [];
 
-        // All PTO selects use toFixed(1) option values ("0.0","0.5","1.0"…).
+        // Holiday/unpaid/overtime selects use toFixed(1) option values ("0.0","0.5","1.0"…).
         // PHP floatval() returns bare floats (0, 0.5, 1…) which don't match those
-        // strings, causing selects to silently reset to 0. Normalise all PTO values
-        // to one decimal place so option lookups always succeed.
-        const vac  = parseFloat(row.vac  ?? row.vacation ?? 0).toFixed(1);
-        const sick = parseFloat(row.sick ?? 0).toFixed(1);
-        const pers = parseFloat(row.pers ?? row.personal ?? 0).toFixed(1);
+        // strings, causing selects to silently reset to 0, so normalise them to one
+        // decimal place. Vacation/sick/personal are typed fields: blank when zero.
+        const vac  = ttLeaveText(row.vac  ?? row.vacation ?? 0);
+        const sick = ttLeaveText(row.sick ?? 0);
+        const pers = ttLeaveText(row.pers ?? row.personal ?? 0);
         const hol  = parseFloat(row.hol  ?? row.holiday  ?? 0).toFixed(1);
         const unp  = parseFloat(row.unp  ?? row.unpaid   ?? 0).toFixed(1);
         const ot   = parseFloat(row.ot   ?? row.overtime ?? 0).toFixed(1);

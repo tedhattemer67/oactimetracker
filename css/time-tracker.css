@@ -115,7 +115,8 @@
     padding: 0.75rem !important;
   }
   /* PTO select sizing */
-  #pto-grid.widefat select {
+  #pto-grid.widefat select,
+  #pto-grid.widefat input.tt-leave {
     width: 5rem !important;
     font-size: 1.5rem !important;
     padding: 0.25rem !important;

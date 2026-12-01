@@ -51,6 +51,7 @@ function oac_time_tracker_enqueue_assets(){
         'shifts'         => TT_SHIFTS,
         'shifts_default' => TT_SHIFTS_DEFAULT,
         'show_all_shifts'=> tt_user_can_choose_employee(),
+        'leave_max'      => TT_LEAVE_MAX, // vacation/sick/personal: 0.1-hour steps up to this
     ]);
 }
 
@@ -346,9 +347,9 @@ function ttc_handle_submission(){
         $tt_days[$i] = [
             'date'   => $date_iso,
             'shifts' => $day_shifts[$i],
-            'vac'  => tt_clean_hours($_POST["vacation_$i"] ?? 0),
-            'sick' => tt_clean_hours($_POST["sick_$i"] ?? 0),
-            'pers' => tt_clean_hours($_POST["personal_$i"] ?? 0),
+            'vac'  => tt_clean_leave($_POST["vacation_$i"] ?? 0),
+            'sick' => tt_clean_leave($_POST["sick_$i"] ?? 0),
+            'pers' => tt_clean_leave($_POST["personal_$i"] ?? 0),
             'hol'  => tt_clean_hours($_POST["holiday_$i"] ?? 0),
             'unp'  => tt_clean_hours($_POST["unpaid_$i"] ?? 0),
             'ot'   => tt_clean_hours($_POST["overtime_$i"] ?? 0),
@@ -541,9 +542,10 @@ function tt_render_timesheet_metabox(\WP_Post $post) {
             echo '<td><input class="tt-in"  data-shift="'.($n + 1).'" type="time" name="'.$base.'[in]"  value="'.esc_attr($s['in']).'"  /></td>';
             echo '<td><input class="tt-out" data-shift="'.($n + 1).'" type="time" name="'.$base.'[out]" value="'.esc_attr($s['out']).'" /></td>';
         }
-        echo '<td><input class="tt-vac"  type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][vac]"  value="'.$v('vac').'"  /></td>';
-        echo '<td><input class="tt-sick" type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][sick]" value="'.$v('sick').'" /></td>';
-        echo '<td><input class="tt-pers" type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][pers]" value="'.$v('pers').'" /></td>';
+        $leave = 'type="number" step="0.1" min="0" max="'.TT_LEAVE_MAX.'" inputmode="decimal"';
+        echo '<td><input class="tt-vac"  '.$leave.' name="tt_data[days]['.$i.'][vac]"  value="'.$v('vac').'"  /></td>';
+        echo '<td><input class="tt-sick" '.$leave.' name="tt_data[days]['.$i.'][sick]" value="'.$v('sick').'" /></td>';
+        echo '<td><input class="tt-pers" '.$leave.' name="tt_data[days]['.$i.'][pers]" value="'.$v('pers').'" /></td>';
         echo '<td><input class="tt-hol"  type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][hol]"  value="'.$v('hol').'"  /></td>';
         echo '<td><input class="tt-unp"  type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][unp]"  value="'.$v('unp').'"  /></td>';
         echo '<td><input class="tt-ot"   type="number" step="0.5" min="0" name="tt_data[days]['.$i.'][ot]"   value="'.$v('ot').'"   /></td>';
@@ -980,9 +982,9 @@ function tt_sanitize_timesheet($data) {
         $one = [
             'date'   => sanitize_text_field($row['date'] ?? ''),
             'shifts' => tt_clean_shifts($row['shifts'] ?? []),
-            'vac'  => tt_clean_hours($row['vac']  ?? 0),
-            'sick' => tt_clean_hours($row['sick'] ?? 0),
-            'pers' => tt_clean_hours($row['pers'] ?? 0),
+            'vac'  => tt_clean_leave($row['vac']  ?? 0),
+            'sick' => tt_clean_leave($row['sick'] ?? 0),
+            'pers' => tt_clean_leave($row['pers'] ?? 0),
             'hol'  => tt_clean_hours($row['hol']  ?? 0),
             'unp'  => tt_clean_hours($row['unp']  ?? 0),
             'ot'   => tt_clean_hours($row['ot']   ?? 0),
@@ -992,11 +994,22 @@ function tt_sanitize_timesheet($data) {
     return $out;
 }
 
-/** A leave/overtime hours value: 0–24, rounded to the nearest half hour (as the form offers). */
+/** A holiday/unpaid/overtime hours value: 0–24, rounded to the nearest half hour (as the form offers). */
 function tt_clean_hours($v) {
     $h = is_numeric($v) ? (float)$v : 0.0;
     $h = min(24.0, max(0.0, $h));
     return round($h * 2) / 2;
+}
+
+// Vacation, sick and personal leave are charged in tenths of an hour (contract Articles
+// 27.03, 28.03, 29.04), up to one 8-hour day.
+define('TT_LEAVE_MAX', 8);
+
+/** A vacation/sick/personal hours value: 0–TT_LEAVE_MAX, rounded to the nearest 0.1 hour. */
+function tt_clean_leave($v) {
+    $h = is_numeric($v) ? (float)$v : 0.0;
+    $h = min((float) TT_LEAVE_MAX, max(0.0, $h));
+    return round($h * 10) / 10;
 }
 
 function tt_time_to_hours($t) {
