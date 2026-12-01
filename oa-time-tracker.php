@@ -682,6 +682,7 @@ add_action('save_post_timesheet', function ($post_id) {
     // Edits to a submitted/approved sheet invalidate both signatures: send it back so the
     // employee reviews and re-certifies (same rule as a manager's Request Changes).
     $state = get_post_meta($post_id, 'tt_state', true);
+    $was_approved = ($state === 'approved');
     $admin_note = sanitize_textarea_field(wp_unslash($_POST['tt_admin_changes_note'] ?? ''));
     if ($changed && in_array($state, ['submitted', 'approved'], true)) {
         update_post_meta($post_id, 'tt_state', 'needs_changes');
@@ -713,7 +714,8 @@ add_action('save_post_timesheet', function ($post_id) {
         ], function ($v) { return $v !== '' && $v !== [] && $v !== false; }));
     }
     if (!empty($reopened)) {
-        tt_notify_employee_changes_requested($post_id, $admin_note);
+        tt_notify_employee_changes_requested($post_id, $admin_note, $was_approved);
+        if ($was_approved) tt_notify_approval_watchers_withdrawn($post_id, $admin_note);
     }
 
     // Keep the front-end view + PDF source in sync with admin edits by regenerating
@@ -1706,7 +1708,8 @@ function tt_render_settings_page(){
                             <?php if (!$admins): ?><p>No administrators found.</p><?php endif; ?>
                         </fieldset>
                         <p class="description">
-                            Each checked administrator (for example Human Resources) is emailed whenever a manager approves a timesheet.
+                            Each checked administrator (for example Human Resources) is emailed whenever a manager approves a timesheet,
+                            and again if that approval is later withdrawn.
                             No one is emailed about an approval they made themselves.
                         </p>
                     </td>
@@ -2087,6 +2090,7 @@ function tt_manager_action_handler(){
         if($state_before === 'approved' && tt_is_payroll_locked($tsid)) $audit['after_lock'] = true; // an admin override
         tt_audit_log($state_before === 'approved' ? 'unapproved' : 'changes_requested', $tsid, $audit);
         tt_notify_employee_changes_requested($tsid, $note, $state_before === 'approved');
+        if($state_before === 'approved') tt_notify_approval_watchers_withdrawn($tsid, $note);
     } else {
         wp_die('Unknown action');
     }
@@ -2228,6 +2232,35 @@ function tt_notify_approval_watchers($tsid) {
         $body = "Hello " . tt_user_display_name($uid, 'there') . ",\n\n"
             . "$approver approved $employee's timesheet for $period.\n\n"
             . "Hours:\n" . $lines . "  Total:    $total\n\n"
+            . "View it:\n" . get_permalink($tsid) . "\n";
+        tt_send_mail($uid, $subject, $body);
+    }
+}
+
+/**
+ * To the same users (Settings → Notify on approval): an approved timesheet was sent back to
+ * the employee, so the hours they were told about may change. Sent on any withdrawal, by a
+ * manager or an admin, before or after the payroll lock.
+ */
+function tt_notify_approval_watchers_withdrawn($tsid, $note) {
+    $watchers = tt_approval_notify_user_ids();
+    if (!$watchers) return;
+    $employee_uid = tt_timesheet_employee_id($tsid);
+    $employee = tt_user_display_name($employee_uid, 'An employee');
+    $period   = tt_period_label($tsid);
+    $by       = tt_user_display_name(get_current_user_id(), 'A manager');
+    $locked   = tt_is_payroll_locked($tsid)
+        ? "Note: this pay period is past the payroll lock, so payroll may already have used the approved hours.\n\n"
+        : '';
+
+    $subject = "Approval withdrawn: $employee, $period";
+    foreach ($watchers as $uid) {
+        if ($uid === $employee_uid) continue; // they already get the employee's own email
+        $body = "Hello " . tt_user_display_name($uid, 'there') . ",\n\n"
+            . "$by withdrew the approval of $employee's timesheet for $period and sent it back to them for changes. "
+            . "Don't rely on the hours from the earlier approval email; you'll get a new one when it's approved again.\n\n"
+            . "Reason given:\n" . $note . "\n\n"
+            . $locked
             . "View it:\n" . get_permalink($tsid) . "\n";
         tt_send_mail($uid, $subject, $body);
     }
