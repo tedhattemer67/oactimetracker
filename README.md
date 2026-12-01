@@ -13,7 +13,7 @@ Pay periods are two weeks long, Sunday to Saturday. They count forward from Sund
 
 ## Filling in a timesheet
 
-- Each day has up to four shifts (**Time In / Time Out** pairs) plus leave columns: vacation, sick, personal, holiday, unpaid and overtime, entered in half-hour steps.
+- Each day has up to four shifts (**Time In / Time Out** pairs) plus leave columns: vacation, sick, personal, holiday, unpaid and overtime. Vacation, sick and personal leave are typed in tenths of an hour (0.1 to 8 per day, per contract Articles 27.03, 28.03 and 29.04); holiday is 0 or 8, and unpaid and overtime are chosen in half-hour steps.
 - Employees see shifts 1–2 and press **+ Add shifts 3 & 4** when they need more. Those columns open on their own when a saved sheet already uses them. Managers and admins always see all four, on the entry form and in the admin editor. The number of shifts is set by `TT_SHIFTS` / `TT_SHIFTS_DEFAULT` in `oa-time-tracker.php`.
 - Overnight shifts aren't allowed: every Time Out must be later than its Time In. A day's shifts may touch (Out 1 = In 2) but can't overlap. These rules are checked in the form, on the server and in the admin editor.
 - The employee has to tick the certification box to submit.
