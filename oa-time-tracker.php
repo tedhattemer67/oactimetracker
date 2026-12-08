@@ -52,6 +52,7 @@ function oac_time_tracker_enqueue_assets(){
         'shifts_default' => TT_SHIFTS_DEFAULT,
         'show_all_shifts'=> tt_user_can_choose_employee(),
         'leave_max'      => TT_LEAVE_MAX, // vacation/sick/personal: 0.1-hour steps up to this
+        'week_hours'     => TT_WEEK_HOURS, // hours a week before the rest is comp time
     ]);
 }
 
@@ -142,13 +143,27 @@ function oac_time_tracker_shortcode(){
             <th>Total Hours</th>
           </tr></thead>
           <tbody class="time-body"></tbody>
+          <?php
+            // Comp Time box: calculated (hours over 40 a week), never typed. It sits in the cell
+            // just left of Total Hours: the default-shifts cell while the extra shifts are
+            // hidden, the extra-shifts cell once they show (CSS picks which). Filled by recalcAll.
+            $comp_box = function ($cls) {
+                return '<span class="tt-comp-box ' . $cls . '">Comp Time '
+                     . '<input type="text" class="tt-comp-earned" value="0.00" readonly tabindex="-1" size="5" '
+                     . 'aria-label="Comp Time: hours over ' . TT_WEEK_HOURS . ' in a week, calculated"></span>';
+            };
+          ?>
           <tfoot><tr>
             <th>Totals</th>
-            <th colspan="<?php echo 2 * TT_SHIFTS_DEFAULT; ?>"></th>
-            <th class="tt-shift-extra" colspan="<?php echo 2 * (TT_SHIFTS - TT_SHIFTS_DEFAULT); ?>"></th>
+            <th class="tt-comp-cell" colspan="<?php echo 2 * TT_SHIFTS_DEFAULT; ?>"><?php echo $comp_box('tt-comp-when-collapsed'); ?></th>
+            <th class="tt-shift-extra tt-comp-cell" colspan="<?php echo 2 * (TT_SHIFTS - TT_SHIFTS_DEFAULT); ?>"><?php echo $comp_box(''); ?></th>
             <th id="total-hours">0</th>
           </tr></tfoot>
         </table>
+        <p class="tt-week-summary" id="tt-week-summary">
+          Week 1: <strong id="tt-week1">0.00</strong> hrs &middot; Week 2: <strong id="tt-week2">0.00</strong> hrs
+          <span class="tt-week-note">(hours worked plus paid leave; time over <?php echo TT_WEEK_HOURS; ?> in a week is Comp Time, and Total Hours stops at <?php echo TT_WEEK_HOURS; ?> a week)</span>
+        </p>
         <?php if(!$tt_can_choose_emp && TT_SHIFTS > TT_SHIFTS_DEFAULT): ?>
           <?php
             $first_extra = TT_SHIFTS_DEFAULT + 1;
@@ -574,6 +589,8 @@ function tt_render_timesheet_metabox(\WP_Post $post) {
     echo '<tr><th>'.esc_html__('Unpaid','oac').'</th><td class="tt-total-unp">0</td></tr>';
     echo '<tr><th>'.esc_html__('Comp Time','oac').'</th><td class="tt-total-ot">0</td></tr>';
     echo '<tr><th>'.esc_html__('Grand Total','oac').'</th><td class="tt-total-grand">0</td></tr>';
+    echo '<tr><th>'.esc_html__('Comp Time Earned','oac').'</th><td class="tt-total-comp">0</td></tr>';
+    echo '<tr><td colspan="2" class="description">'.esc_html(sprintf(__('Hours over %d in a week (days 1–7, days 8–14), paid leave included, are comp time earned; they come out of Regular and the Grand Total.','oac'), TT_WEEK_HOURS)).'</td></tr>';
     echo '</tbody></table>';
 
     // Signature status (read-only in admin)
@@ -930,9 +947,25 @@ function tt_build_timesheet_html($clean, $totals) {
            . '<td>'.number_format(floatval($col['unp']  ?? 0),2).'</td>'
            . '<td>'.number_format(floatval($col['ot']   ?? 0),2).'</td>'
            . '<td>'.number_format(floatval($totals['grand_total'] ?? 0),2).'</td>'
-           . '</tr></tfoot></table>';
+           . '</tr>'
+           . '<tr><th>Comp Time Earned</th><td colspan="8">'.esc_html(tt_comp_summary($totals)).'</td></tr>'
+           . '</tfoot></table>';
 
     return $html;
+}
+
+/**
+ * One line about comp time earned, e.g. "7.00 (Week 1: 5.00, Week 2: 2.00). Hours worked
+ * 87.00; Regular counts up to 40 a week, paid leave included."
+ */
+function tt_comp_summary($totals) {
+    $comp  = floatval($totals['comp'] ?? 0);
+    $weeks = $totals['weeks'] ?? [];
+    $f = function ($v) { return number_format(floatval($v), 2); };
+    if ($comp <= 0) return $f(0) . ' (no week over ' . TT_WEEK_HOURS . ' hours)';
+    return $f($comp) . ' (Week 1: ' . $f($weeks[0]['comp'] ?? 0) . ', Week 2: ' . $f($weeks[1]['comp'] ?? 0) . '). '
+         . 'Hours worked ' . $f($totals['by_column']['reg_worked'] ?? 0) . '; Regular counts up to '
+         . TT_WEEK_HOURS . ' a week, paid leave included.';
 }
 
 /**
@@ -1114,11 +1147,44 @@ function tt_calculate_totals($clean) {
 
     foreach ($col as $k=>$v) $col[$k] = round($v,2);
 
+    // Comp time earned: hours over 40 in a week (days 1–7, days 8–14), with paid leave
+    // (vacation, sick, personal, holiday, comp time used) counting toward the 40. Unpaid
+    // leave doesn't count. The excess comes out of worked hours, so Regular stops at 40 a
+    // week less paid leave, and the grand total at 80 plus any unpaid leave. Per-day rows
+    // keep the actual hours worked. Mirrored in tt-time-tracker.js and admin-timesheet.js.
+    $weeks = [];
+    $comp = 0.0;
+    for ($w = 0; $w < 2; $w++) {
+        $worked = 0.0; $paid = 0.0;
+        foreach (array_slice($by_day, $w * 7, 7) as $r) {
+            $worked += $r['reg'];
+            $paid   += $r['vac'] + $r['sick'] + $r['pers'] + $r['hol'] + $r['ot'];
+        }
+        $worked = round($worked, 2); $paid = round($paid, 2);
+        $earned = round(min($worked, max(0.0, $worked + $paid - TT_WEEK_HOURS)), 2);
+        $weeks[$w] = ['worked' => $worked, 'paid' => $paid, 'total' => round($worked + $paid, 2), 'comp' => $earned];
+        $comp += $earned;
+    }
+    $comp = round($comp, 2);
+    $col['reg_worked'] = $col['reg'];               // actual hours worked
+    $col['reg']        = round($col['reg'] - $comp, 2); // what's paid as regular
+    $grand = round($col['daily_total'] - $comp, 2);
+
     return [
         'by_day'      => $by_day,
         'by_column'   => $col,
-        'grand_total' => $col['daily_total'],
+        'weeks'       => $weeks,
+        'comp'        => $comp,
+        'grand_total' => $grand,
     ];
+}
+
+/** Hours in a week before the excess is banked as comp time (see tt_calculate_totals). */
+define('TT_WEEK_HOURS', 40);
+
+/** True if a stored tt_totals predates the comp-time fields and should be recalculated. */
+function tt_totals_stale($totals) {
+    return !is_array($totals) || empty($totals['by_day']) || !isset($totals['comp']);
 }
 
 
@@ -1307,7 +1373,7 @@ function tt_build_pdf_html($post_id) {
     $tt_data = get_post_meta($post_id, 'tt_data', true);
     $tt_data = tt_sanitize_timesheet(is_array($tt_data) ? $tt_data : []);
     $tt_totals = get_post_meta($post_id, 'tt_totals', true);
-    if (!is_array($tt_totals) || empty($tt_totals['by_day'])) {
+    if (tt_totals_stale($tt_totals)) {
         $tt_totals = tt_calculate_totals($tt_data);
     }
     $by_day = $tt_totals['by_day'] ?? [];
@@ -1403,6 +1469,9 @@ function tt_build_pdf_html($post_id) {
                     <td class="num"><?php echo $hrs($col[$k] ?? 0); ?></td>
                 <?php endforeach; ?>
                 <td class="num"><?php echo $hrs($tt_totals['grand_total'] ?? 0); ?></td>
+            </tr><tr>
+                <th>Comp Time Earned</th>
+                <td colspan="8"><?php echo esc_html(tt_comp_summary($tt_totals)); ?></td>
             </tr></tfoot>
         </table>
 
@@ -1437,11 +1506,14 @@ function tt_build_pdf_html($post_id) {
             <?php endfor; ?>
             </tbody>
             <tfoot><tr>
-                <th colspan="<?php echo 1 + 2 * TT_SHIFTS; ?>" style="text-align:right;">Total hours worked</th>
+                <th colspan="<?php echo 1 + 2 * TT_SHIFTS; ?>" style="text-align:right;">Total hours (Regular)</th>
                 <td class="num pair-start"><?php echo $hrs($col['reg'] ?? 0); ?></td>
+            </tr><tr>
+                <th colspan="<?php echo 1 + 2 * TT_SHIFTS; ?>" style="text-align:right;">Comp Time earned</th>
+                <td class="num pair-start"><?php echo $hrs($tt_totals['comp'] ?? 0); ?></td>
             </tr></tfoot>
         </table>
-        <p class="note">Total Hours is time worked from the In/Out pairs (the Regular column on page 1). Leave and comp time are on page 1.</p>
+        <p class="note">Each day's Total Hours is time worked from the In/Out pairs. Hours over <?php echo TT_WEEK_HOURS; ?> in a week (days 1–7, days 8–14), paid leave included, are Comp Time earned, so Regular plus paid leave stops at <?php echo TT_WEEK_HOURS; ?> a week. Leave and comp time used are on page 1.</p>
     </body>
     </html>
     <?php
@@ -1886,7 +1958,7 @@ function tt_render_timesheet_content_from_meta($content){
     if(!$state){ $state = (get_post_status($post->ID)==='draft') ? 'draft' : 'submitted'; }
 
     $tt_totals = get_post_meta($post->ID, 'tt_totals', true);
-    if(!is_array($tt_totals) || empty($tt_totals)){
+    if(tt_totals_stale($tt_totals)){
         if(function_exists('tt_calculate_totals')){
             $tt_totals = tt_calculate_totals($tt_data);
         } else {
@@ -2223,10 +2295,12 @@ function tt_notify_approval_watchers($tsid) {
 
     $lines = '';
     foreach (['reg' => 'Regular', 'vac' => 'Vacation', 'sick' => 'Sick', 'pers' => 'Personal',
-              'hol' => 'Holiday', 'unp' => 'Unpaid', 'ot' => 'Comp Time'] as $k => $label) {
-        if ($k === 'reg' || floatval($col[$k] ?? 0) != 0) $lines .= sprintf("  %-10s %s\n", $label . ':', $fmt($k));
+              'hol' => 'Holiday', 'unp' => 'Unpaid', 'ot' => 'Comp Time used'] as $k => $label) {
+        if ($k === 'reg' || floatval($col[$k] ?? 0) != 0) $lines .= sprintf("  %-16s %s\n", $label . ':', $fmt($k));
     }
-    $lines .= sprintf("  %-10s %s\n", 'Total:', number_format(floatval(is_array($totals) ? ($totals['grand_total'] ?? 0) : 0), 2));
+    $lines .= sprintf("  %-16s %s\n", 'Total:', number_format(floatval(is_array($totals) ? ($totals['grand_total'] ?? 0) : 0), 2));
+    $comp = floatval(is_array($totals) ? ($totals['comp'] ?? 0) : 0);
+    if ($comp > 0) $lines .= sprintf("  %-16s %s\n", 'Comp Time earned:', number_format($comp, 2));
 
     $subject = "Timesheet approved: $employee, $period";
     foreach ($watchers as $uid) {
