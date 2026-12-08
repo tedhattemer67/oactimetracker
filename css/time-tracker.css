@@ -406,6 +406,43 @@
 .tt-add-shifts-row {
   margin: 0.5rem 0 0;
 }
+
+/* Totals row Comp Time box (hours over 40 a week, calculated). Two copies: the one in the
+   default-shifts cell shows only while the extra shifts are hidden, so the visible one is
+   always next to Total Hours. Highlighted once there is comp time. */
+#time-grid tfoot .tt-comp-cell {
+  text-align: right;
+}
+#time-grid:not(.tt-shifts-collapsed) .tt-comp-when-collapsed {
+  display: none;
+}
+.tt-comp-box {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.tt-comp-box input.tt-comp-earned {
+  width: 5.5em;
+  margin-left: 0.4em;
+  text-align: right;
+  background: #f0f0f1;
+  border: 1px solid #c3c4c7;
+  cursor: default;
+}
+.tt-comp-box.tt-comp-active input.tt-comp-earned {
+  background: #fcf0c3;
+  border-color: #dba617;
+  font-weight: 700;
+}
+.tt-week-summary {
+  margin: 0.5rem 0 0;
+  font-size: 0.9em;
+}
+.tt-week-summary .tt-week-note {
+  color: #555;
+}
+.tt-week-summary .tt-week-over {
+  color: #8a6100;
+}
 @media (min-width: 1024px) {
   .tt-table-wrapper:has(#time-grid:not(.tt-shifts-collapsed)) {
     max-width: 1200px;

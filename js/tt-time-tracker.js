@@ -69,6 +69,7 @@
     const SHIFTS = parseInt(TT.shifts, 10) || 4;
     const SHIFTS_DEFAULT = parseInt(TT.shifts_default, 10) || 2;
     const SHOW_ALL_SHIFTS = !!TT.show_all_shifts;
+    const WEEK_HOURS = parseFloat(TT.week_hours) || 40; // over this in a week = Comp Time
 
     // Vacation, sick and personal leave are typed in tenths of an hour, 0.1 up to LEAVE_MAX
     // (8). The server rounds and caps the same way (tt_clean_leave).
@@ -126,6 +127,7 @@
 
     function recalcAll(){
       let sums={hrs:0,vac:0,sick:0,pers:0,hol:0,unp:0,ot:0,all:0};
+      const wkWorked=[0,0];
       $('#time-grid .time-body tr').each(function(i){
         let total=0;
         const spans=[];
@@ -158,12 +160,26 @@
         ptoRow.find('.pto-total').text(rowTotal.toFixed(2));
         sums.hrs+=total; sums.vac+=vac; sums.sick+=sick; sums.pers+=pers;
         sums.hol+=hol; sums.unp+=unp; sums.ot+=ot; sums.all+=rowTotal;
+        wkWorked[i < 7 ? 0 : 1] += total;
       });
-      $('#total-hours').text(sums.hrs.toFixed(2));
-      $('#tot-reg').text(sums.hrs.toFixed(2)); $('#tot-vac').text(sums.vac.toFixed(2));
+      // Comp Time: hours worked (Time In/Out only) over 40 in each week (days 1–7, 8–14).
+      // Leave and the Paid Time Off Comp Time column don't count: the box is a cue to assign
+      // these hours there. Total Hours / Regular stop at 40 a week. Same rule as
+      // tt_calculate_totals() on the server.
+      let comp = 0;
+      for(let w = 0; w < 2; w++){
+        comp += Math.max(0, wkWorked[w] - WEEK_HOURS);
+        $('#tt-week' + (w + 1)).text(wkWorked[w].toFixed(2)).toggleClass('tt-week-over', wkWorked[w] > WEEK_HOURS);
+      }
+      comp = Math.round(comp*100)/100;
+      const regular = sums.hrs - comp;
+      $('.tt-comp-earned').val(comp.toFixed(2));
+      $('.tt-comp-box').toggleClass('tt-comp-active', comp > 0);
+      $('#total-hours').text(regular.toFixed(2));
+      $('#tot-reg').text(regular.toFixed(2)); $('#tot-vac').text(sums.vac.toFixed(2));
       $('#tot-sick').text(sums.sick.toFixed(2)); $('#tot-pers').text(sums.pers.toFixed(2));
       $('#tot-hol').text(sums.hol.toFixed(2)); $('#tot-unp').text(sums.unp.toFixed(2));
-      $('#tot-ot').text(sums.ot.toFixed(2)); $('#tot-all').text(sums.all.toFixed(2));
+      $('#tot-ot').text(sums.ot.toFixed(2)); $('#tot-all').text((sums.all - comp).toFixed(2));
     }
 
     function buildGrids(startIso){
