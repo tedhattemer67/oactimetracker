@@ -127,7 +127,7 @@
 
     function recalcAll(){
       let sums={hrs:0,vac:0,sick:0,pers:0,hol:0,unp:0,ot:0,all:0};
-      const wkWorked=[0,0], wkPaid=[0,0];
+      const wkWorked=[0,0];
       $('#time-grid .time-body tr').each(function(i){
         let total=0;
         const spans=[];
@@ -160,17 +160,16 @@
         ptoRow.find('.pto-total').text(rowTotal.toFixed(2));
         sums.hrs+=total; sums.vac+=vac; sums.sick+=sick; sums.pers+=pers;
         sums.hol+=hol; sums.unp+=unp; sums.ot+=ot; sums.all+=rowTotal;
-        const w = i < 7 ? 0 : 1;
-        wkWorked[w] += total; wkPaid[w] += vac+sick+pers+hol+ot;
+        wkWorked[i < 7 ? 0 : 1] += total;
       });
-      // Comp Time: hours over 40 in each week (days 1–7, 8–14), paid leave counted, unpaid
-      // not. It comes out of the worked hours, so Total Hours / Regular stop at 40 a week
-      // less paid leave. Same rule as tt_calculate_totals() on the server.
+      // Comp Time: hours worked (Time In/Out only) over 40 in each week (days 1–7, 8–14).
+      // Leave and the Paid Time Off Comp Time column don't count: the box is a cue to assign
+      // these hours there. Total Hours / Regular stop at 40 a week. Same rule as
+      // tt_calculate_totals() on the server.
       let comp = 0;
       for(let w = 0; w < 2; w++){
-        const wkTotal = wkWorked[w] + wkPaid[w];
-        comp += Math.min(wkWorked[w], Math.max(0, wkTotal - WEEK_HOURS));
-        $('#tt-week' + (w + 1)).text(wkTotal.toFixed(2)).toggleClass('tt-week-over', wkTotal > WEEK_HOURS);
+        comp += Math.max(0, wkWorked[w] - WEEK_HOURS);
+        $('#tt-week' + (w + 1)).text(wkWorked[w].toFixed(2)).toggleClass('tt-week-over', wkWorked[w] > WEEK_HOURS);
       }
       comp = Math.round(comp*100)/100;
       const regular = sums.hrs - comp;

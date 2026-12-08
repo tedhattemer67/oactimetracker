@@ -28,7 +28,7 @@
 
   function recalc(){
     var reg=0,vac=0,sick=0,pers=0,hol=0,unp=0,ot=0,grand=0;
-    var wkWorked=[0,0], wkPaid=[0,0];
+    var wkWorked=[0,0];
     $('#tt-admin-grid tbody tr.tt-row').each(function(i){
       var $tr = $(this);
       var $ins = $tr.find('.tt-in'), $outs = $tr.find('.tt-out');
@@ -63,14 +63,13 @@
       $tr.find('.tt-daily-total').text(dayTotal.toFixed(2));
 
       reg += h; vac += v; sick += s; pers += p; hol += hh; unp += u; ot += o; grand += dayTotal;
-      var w = i < 7 ? 0 : 1;
-      wkWorked[w] += h; wkPaid[w] += v+s+p+hh+o;
+      wkWorked[i < 7 ? 0 : 1] += h;
     });
-    // Comp time earned: hours over 40 a week, paid leave (not unpaid) counted; it comes out
+    // Comp time earned: hours worked (In/Out only, no leave) over 40 a week; it comes out
     // of Regular and the Grand Total. Same rule as tt_calculate_totals().
     var comp = 0;
-    for(var w2 = 0; w2 < 2; w2++){
-      comp += Math.min(wkWorked[w2], Math.max(0, wkWorked[w2] + wkPaid[w2] - 40));
+    for(var w = 0; w < 2; w++){
+      comp += Math.max(0, wkWorked[w] - 40);
     }
     comp = Math.round(comp*100)/100;
     reg -= comp; grand -= comp;
